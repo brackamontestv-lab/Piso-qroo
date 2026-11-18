@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b4f8a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Piso QRoo">
+<title>Inventario de Piso · Q. Roo</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root{
+    --azul:#0b4f8a; --azul2:#e8f0f8; --verde:#1e8e4f; --rojo:#c0392b; --gris:#6b7280;
+    --borde:#d9dee5; --fondo:#f4f6f9; --texto:#1f2933;
+    --nue:#1e8e4f; --rep:#2f74c0; --enr:#d98a00; --cha:#8a3b3b;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fondo);color:var(--texto);font-size:16px}
+  header{background:var(--azul);color:#fff;padding:14px 16px calc(14px) ;position:sticky;top:0;z-index:5;padding-top:calc(14px + env(safe-area-inset-top))}
+  header h1{margin:0;font-size:18px;font-weight:600}
+  header .sub{font-size:13px;opacity:.85;margin-top:2px}
+  header .barra{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  header button{background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:8px;padding:8px 10px;font-size:13px}
+  main{padding:14px;max-width:640px;margin:0 auto;padding-bottom:120px}
+  .tarjeta{background:#fff;border:1px solid var(--borde);border-radius:12px;padding:14px;margin-bottom:12px}
+  label.lbl{display:block;font-size:13px;color:var(--gris);margin:0 0 6px}
+  select,input[type=text],input[type=password],textarea{width:100%;font-size:16px;padding:11px 12px;border:1px solid var(--borde);border-radius:10px;background:#fff;color:var(--texto)}
+  textarea{min-height:70px;resize:vertical}
+  .fila2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .aviso{padding:10px 12px;border-radius:10px;font-size:14px;margin-bottom:12px}
+  .aviso.ok{background:#e7f6ec;color:#14532d}
+  .aviso.warn{background:#fff6e0;color:#7a4b00}
+  .aviso.err{background:#fdecea;color:#7f1d1d}
+  .seccion{border-left:6px solid var(--c);padding:0;overflow:hidden}
+  .seccion .cab{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:color-mix(in srgb,var(--c) 9%,#fff)}
+  .seccion .cab h2{margin:0;font-size:16px}
+  .seccion .cab .etq{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--c);text-transform:uppercase}
+  .seccion .cab .tot{font-size:22px;font-weight:700;color:var(--c);min-width:40px;text-align:right}
+  .item{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;border-top:1px solid #eef1f4}
+  .item .nom{font-size:15px}
+  .item .ant{font-size:11px;color:var(--gris)}
+  .stepper{display:flex;align-items:center;gap:6px}
+  .stepper button{width:42px;height:42px;border-radius:10px;border:1px solid var(--borde);background:#fff;font-size:22px;line-height:1;color:var(--azul)}
+  .stepper button:active{background:var(--azul2)}
+  .stepper input{width:58px;height:42px;text-align:center;font-size:18px;font-weight:600;border:1px solid var(--borde);border-radius:10px}
+  .pie{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--borde);padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:6}
+  .pie .in{max-width:640px;margin:0 auto;display:flex;gap:10px;align-items:center}
+  .pie .gt{font-size:12px;color:var(--gris);line-height:1.2}
+  .pie .gt b{display:block;font-size:20px;color:var(--texto)}
+  .btn{border:0;border-radius:12px;padding:14px 16px;font-size:16px;font-weight:600;background:var(--azul);color:#fff;flex:1}
+  .btn.sec{background:#fff;color:var(--azul);border:1px solid var(--azul)}
+  .btn.peq{padding:9px 12px;font-size:14px;flex:none}
+  .btn:disabled{opacity:.5}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:20}
+  .modal.on{display:flex}
+  .modal .caja{background:#fff;width:100%;max-width:640px;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto}
+  .modal h3{margin:0 0 10px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{border:1px solid var(--borde);padding:6px 4px;text-align:center}
+  th{background:var(--azul2);font-weight:600}
+  td.izq,th.izq{text-align:left;padding-left:6px}
+  .tabla-scroll{overflow-x:auto}
+  .estado{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid #eef1f4;font-size:15px}
+  .estado:first-child{border-top:0}
+  .chip{font-size:12px;padding:4px 8px;border-radius:20px;font-weight:600}
+  .chip.si{background:#e7f6ec;color:#14532d}.chip.no{background:#fdecea;color:#7f1d1d}
+  .oculto{display:none!important}
+  .link{color:var(--azul);background:none;border:0;padding:0;font-size:14px;text-decoration:underline}
+  .toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:#1f2933;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:30;display:none;max-width:90%}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="barra">
+    <div>
+      <h1>Inventario de Piso · Q. Roo</h1>
+      <div class="sub" id="hdrSub">Enfriadores en piso – reporte del viernes</div>
+    </div>
+    <button id="btnModo" onclick="cambiarModo()">Admin</button>
+  </div>
+</header>
+
+<!-- ===================== CAPTURA ===================== -->
+<main id="vCaptura">
+  <div id="avisos"></div>
+
+  <div class="tarjeta">
+    <div class="fila2">
+      <div>
+        <label class="lbl">CEDIS</label>
+        <select id="selCedis" onchange="alCambiarCedis()"></select>
+      </div>
+      <div>
+        <label class="lbl">Viernes del reporte</label>
+        <select id="selViernes" onchange="cargarContexto()"></select>
+      </div>
+    </div>
+    <div style="margin-top:10px">
+      <label class="lbl">Quién captura</label>
+      <input type="text" id="txtNombre" placeholder="Nombre del encargado" autocomplete="name">
+    </div>
+    <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
+      <span id="infoAnterior" style="font-size:13px;color:var(--gris)"></span>
+      <button class="link" id="btnCopiarAnt" onclick="copiarAnterior()">Usar cantidades de la semana pasada</button>
+    </div>
+  </div>
+
+  <div class="tarjeta oculto" id="tarjetaNotif" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+    <span style="font-size:14px" id="txtNotif">🔔 Activa los recordatorios para que la app te avise si falta tu reporte.</span>
+    <button class="btn peq" id="btnNotif" onclick="activarNotificaciones()">Activar</button>
+  </div>
+
+  <div id="secciones"></div>
+
+  <div class="tarjeta">
+    <label class="lbl">Observaciones (opcional)</label>
+    <textarea id="txtObs" placeholder="Ej. 3 equipos de 2 puertas esperando refacción"></textarea>
+  </div>
+</main>
+
+<div class="pie" id="pieCaptura">
+  <div class="in">
+    <div class="gt">Total en piso<b id="granTotal">0</b></div>
+    <button class="btn" id="btnEnviar" onclick="abrirConfirmacion()">Revisar y enviar</button>
+  </div>
+</div>
+
+<!-- ===================== ADMIN ===================== -->
+<main id="vAdmin" class="oculto">
+  <div class="tarjeta" id="adminLogin">
+    <label class="lbl">PIN de administrador</label>
+    <input type="password" id="txtPin" inputmode="numeric" placeholder="PIN">
+    <button class="btn" style="width:100%;margin-top:10px" onclick="entrarAdmin()">Entrar</button>
+  </div>
+
+  <div id="adminPanel" class="oculto">
+    <div class="tarjeta">
+      <label class="lbl">Viernes</label>
+      <div style="display:flex;gap:8px">
+        <select id="selViernesAdm" onchange="cargarSemanaAdmin()"></select>
+        <button class="btn peq sec" onclick="cargarSemanaAdmin()">↻</button>
+      </div>
+    </div>
+    <div class="tarjeta">
+      <h3 style="margin:0 0 6px;font-size:16px">¿Quién ya envió?</h3>
+      <div id="listaEstado"></div>
+      <button class="btn sec" style="width:100%;margin-top:10px" id="btnRecordar" onclick="recordarPendientes()">🔔 Enviar recordatorio a los pendientes</button>
+    </div>
+    <div class="tarjeta">
+      <h3 style="margin:0 0 8px;font-size:16px">Reporte Zona 2 · Q. Roo</h3>
+      <div class="tabla-scroll" id="tablaAdmin"></div>
+      <p style="font-size:12px;color:var(--gris);margin:10px 0 6px">Copia cada recuadro y pégalo en tu Excel (las columnas siguen el orden 1, 2, 3, MM, Mod. Esp.).</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button class="btn peq sec" onclick="copiarSeccion('NUE')">Copiar Nuevos</button>
+        <button class="btn peq sec" onclick="copiarSeccion('REP')">Copiar Reparados</button>
+        <button class="btn peq sec" onclick="copiarSeccion('ENR')">Copiar En reparación</button>
+        <button class="btn peq sec" onclick="copiarSeccion('CHA')">Copiar Chatarra</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ===================== MODAL CONFIRMACIÓN ===================== -->
+<div class="modal" id="modal">
+  <div class="caja">
+    <h3>Confirmar envío</h3>
+    <div id="resumen"></div>
+    <div style="display:flex;gap:10px;margin-top:14px">
+      <button class="btn sec" onclick="cerrarModal()">Corregir</button>
+      <button class="btn" id="btnConfirmar" onclick="enviar()">Enviar</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* =========================================================
+   CONFIGURACIÓN — edita solo este bloque
+   ========================================================= */
+const CONFIG = {
+  // URL de la implementación de Google Apps Script (termina en /exec).
+  // Si se deja vacía, la app funciona en "modo prueba" guardando solo en el teléfono.
+  API_URL: "",
+  // Clave compartida; debe ser igual a TOKEN en Code.gs
+  TOKEN: "cambia-esta-clave",
+  // PIN para entrar a la vista de administrador
+  ADMIN_PIN: "2580",
+  // Teléfonos (10 dígitos) para mandar recordatorio por WhatsApp desde la vista Admin. Opcional.
+  TELEFONOS: { "CANCUN":"", "CHETUMAL":"", "COZUMEL":"", "PLAYA DEL CARMEN":"", "VALLADOLID":"" },
+  // Notificaciones push (Firebase). Si se deja vacío, la app funciona sin notificaciones.
+  FIREBASE: { apiKey:"", authDomain:"", projectId:"", messagingSenderId:"", appId:"" },
+  VAPID_KEY: ""
+};
+/* ========================================================= */
+
+const CEDIS = ["CANCUN","CHETUMAL","COZUMEL","PLAYA DEL CARMEN","VALLADOLID"];
+const SECCIONES = [
+  {k:"NUE", t:"Nuevos",         etq:"Disponible",    c:"var(--nue)"},
+  {k:"REP", t:"Reparados",      etq:"Disponible",    c:"var(--rep)"},
+  {k:"ENR", t:"En reparación",  etq:"No disponible", c:"var(--enr)"},
+  {k:"CHA", t:"Chatarra",       etq:"No disponible", c:"var(--cha)"}
+];
+const TIPOS = [
+  {k:"1P", t:"1 puerta"},
+  {k:"2P", t:"2 puertas"},
+  {k:"3P", t:"3 puertas"},
+  {k:"MM", t:"Mercado Moderno (MM)"},
+  {k:"ME", t:"Modelos especiales"}
+];
+const CAMPOS = SECCIONES.flatMap(s => TIPOS.map(t => s.k + "_" + t.k));
+
+let valores = {};       // valores actuales del formulario
+let anterior = null;    // reporte de la semana anterior (para referencia)
+let yaEnviado = null;   // si ya existe reporte para este viernes/cedis
+
+/* ---------- utilidades de fecha ---------- */
+const pad = n => String(n).padStart(2,"0");
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const MESES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+function bonita(isoStr){ const [y,m,d]=isoStr.split("-").map(Number); return `Vie ${d} ${MESES[m-1]} ${y}`; }
+function viernesReciente(base=new Date()){
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const dia = d.getDay();                 // 0 dom … 5 vie … 6 sáb
+  const atras = (dia - 5 + 7) % 7;        // días desde el último viernes
+  d.setDate(d.getDate() - atras);
+  return d;
+}
+function listaViernes(cuantosAtras=8, cuantosAdelante=1){
+  const ref = viernesReciente(), out=[];
+  for(let i=-cuantosAdelante;i<=cuantosAtras;i++){ const d=new Date(ref); d.setDate(d.getDate()-7*i); out.push(iso(d)); }
+  return out;   // más reciente (futuro) primero
+}
+
+/* ---------- almacenamiento local (con try/catch) ---------- */
+const LS = {
+  get(k,def){ try{ const v=localStorage.getItem(k); return v==null?def:JSON.parse(v);}catch(e){return def;} },
+  set(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+};
+
+/* ---------- comunicación con el servidor ---------- */
+const modoPrueba = () => !CONFIG.API_URL;
+async function apiGet(params){
+  if(modoPrueba()) return localGet(params);
+  const q = new URLSearchParams({...params, token:CONFIG.TOKEN});
+  const r = await fetch(CONFIG.API_URL + "?" + q.toString());
+  const j = await r.json(); if(!j.ok) throw new Error(j.error||"Error del servidor"); return j;
+}
+async function apiPost(body){
+  if(modoPrueba()) return localPost(body);
+  const r = await fetch(CONFIG.API_URL, {method:"POST", body:JSON.stringify({...body, token:CONFIG.TOKEN})});
+  const j = await r.json(); if(!j.ok) throw new Error(j.error||"Error del servidor"); return j;
+}
+// Simulación local para modo prueba
+function localDB(){ return LS.get("db_local", []); }
+function localPost(b){ const db=localDB().filter(r=>!(r.viernes===b.viernes&&r.cedis===b.cedis)); db.push({...b, fecha_envio:new Date().toISOString()}); delete db[db.length-1].token; LS.set("db_local",db); return {ok:true}; }
+function localGet(p){
+  const db=localDB();
+  if(p.accion==="semana") return {ok:true, registros:db.filter(r=>r.viernes===p.viernes)};
+  if(p.accion==="anterior"){ const r=db.filter(x=>x.cedis===p.cedis&&x.viernes<p.viernes).sort((a,b)=>a.viernes<b.viernes?1:-1)[0]||null;
+    const actual=db.find(x=>x.cedis===p.cedis&&x.viernes===p.viernes)||null; return {ok:true, anterior:r, actual}; }
+  return {ok:true};
+}
+
+/* ---------- cola sin conexión ---------- */
+function encolar(b){ const c=LS.get("cola",[]).filter(x=>!(x.viernes===b.viernes&&x.cedis===b.cedis)); c.push(b); LS.set("cola",c); }
+async function vaciarCola(){
+  const c=LS.get("cola",[]); if(!c.length) return;
+  const resto=[];
+  for(const b of c){ try{ await apiPost(b); }catch(e){ resto.push(b); } }
+  LS.set("cola",resto);
+  if(resto.length<c.length) toast(`Se enviaron ${c.length-resto.length} reporte(s) pendiente(s)`);
+  pintarAvisos();
+}
+window.addEventListener("online", vaciarCola);
+
+/* ---------- interfaz de captura ---------- */
+function construirSecciones(){
+  const cont=document.getElementById("secciones"); cont.innerHTML="";
+  for(const s of SECCIONES){
+    const div=document.createElement("div"); div.className="tarjeta seccion"; div.style.setProperty("--c",s.c);
+    div.innerHTML=`<div class="cab"><div><div class="etq">${s.etq}</div><h2>${s.t}</h2></div><div class="tot" id="tot_${s.k}">0</div></div>`+
+      TIPOS.map(t=>{const id=s.k+"_"+t.k; return `<div class="item"><div><div class="nom">${t.t}</div><div class="ant" id="ant_${id}"></div></div>
+        <div class="stepper"><button onclick="paso('${id}',-1)" aria-label="menos">−</button>
+        <input type="number" inputmode="numeric" min="0" id="in_${id}" value="0" onfocus="this.select()" oninput="alEscribir('${id}',this.value)">
+        <button onclick="paso('${id}',1)" aria-label="más">+</button></div></div>`;}).join("");
+    cont.appendChild(div);
+  }
+}
+function paso(id,d){ valores[id]=Math.max(0,(valores[id]||0)+d); document.getElementById("in_"+id).value=valores[id]; recalcular(); guardarBorrador(); }
+function alEscribir(id,v){ const n=parseInt(v,10); valores[id]=isNaN(n)||n<0?0:n; recalcular(); guardarBorrador(); }
+function recalcular(){
+  let gran=0;
+  for(const s of SECCIONES){ const t=TIPOS.reduce((a,x)=>a+(valores[s.k+"_"+x.k]||0),0); document.getElementById("tot_"+s.k).textContent=t; gran+=t; }
+  document.getElementById("granTotal").textContent=gran;
+}
+function pintarValores(){ for(const id of CAMPOS){ document.getElementById("in_"+id).value=valores[id]||0; } recalcular(); }
+function pintarAnterior(){
+  for(const id of CAMPOS){ const el=document.getElementById("ant_"+id); el.textContent = anterior ? `Sem. pasada: ${anterior[id]||0}` : ""; }
+  document.getElementById("infoAnterior").textContent = anterior ? `Referencia: ${bonita(anterior.viernes)}` : "Sin reporte anterior";
+  document.getElementById("btnCopiarAnt").classList.toggle("oculto", !anterior);
+}
+function copiarAnterior(){ if(!anterior) return; for(const id of CAMPOS) valores[id]=Number(anterior[id])||0; pintarValores(); guardarBorrador(); toast("Se copiaron las cantidades; ajusta lo que cambió"); }
+
+const claveBorrador = () => `borrador_${selCedis.value}_${selViernes.value}`;
+function guardarBorrador(){ LS.set(claveBorrador(), {valores, obs:txtObs.value}); }
+txtObs.addEventListener("input", guardarBorrador);
+txtNombre.addEventListener("input", ()=>LS.set("nombre", txtNombre.value));
+
+function alCambiarCedis(){ LS.set("cedis", selCedis.value); cargarContexto(); if(LS.get("notif",false)) registrarToken(false); }
+
+/* ---------- notificaciones push (Firebase Cloud Messaging) ---------- */
+const FB_VER="10.12.2";
+const pushConfigurado = () => !!(CONFIG.FIREBASE.apiKey && CONFIG.VAPID_KEY && CONFIG.API_URL);
+const pushSoportado = () => "serviceWorker" in navigator && "Notification" in window && "PushManager" in window;
+function pintarNotif(){
+  const t=document.getElementById("tarjetaNotif");
+  if(!pushConfigurado()){ t.classList.add("oculto"); return; }
+  t.classList.remove("oculto");
+  const esIOS=/iphone|ipad/i.test(navigator.userAgent), instalada=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
+  if(!pushSoportado()){
+    txtNotif.textContent = esIOS && !instalada ? "🔔 Para recibir recordatorios en iPhone, primero agrega la app a tu pantalla de inicio (Compartir › Agregar a inicio)." : "🔔 Este teléfono no admite notificaciones.";
+    btnNotif.classList.add("oculto"); return;
+  }
+  if(Notification.permission==="granted" && LS.get("notif",false)){ txtNotif.textContent="🔔 Recordatorios activados para "+cedisNombre(selCedis.value)+"."; btnNotif.classList.add("oculto"); }
+  else if(Notification.permission==="denied"){ txtNotif.textContent="🔕 Las notificaciones están bloqueadas. Actívalas en los ajustes del navegador para esta app."; btnNotif.classList.add("oculto"); }
+  else { btnNotif.classList.remove("oculto"); }
+}
+async function activarNotificaciones(){
+  try{
+    const p=await Notification.requestPermission();
+    if(p!=="granted"){ pintarNotif(); return; }
+    await registrarToken(true);
+  }catch(e){ toast("No se pudieron activar: "+e.message); }
+}
+async function registrarToken(avisar){
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const {initializeApp}=await import(`https://www.gstatic.com/firebasejs/${FB_VER}/firebase-app.js`);
+    const {getMessaging,getToken}=await import(`https://www.gstatic.com/firebasejs/${FB_VER}/firebase-messaging.js`);
+    const app=initializeApp(CONFIG.FIREBASE); const msg=getMessaging(app);
+    const token=await getToken(msg,{vapidKey:CONFIG.VAPID_KEY, serviceWorkerRegistration:reg});
+    if(!token) throw new Error("sin token");
+    await apiPost({accion:"token", token, cedis:selCedis.value, nombre:txtNombre.value.trim()});
+    LS.set("notif",true); pintarNotif();
+    if(avisar) toast("✓ Recordatorios activados");
+  }catch(e){ if(avisar) toast("No se pudieron activar los recordatorios"); }
+}
+
+async function cargarContexto(){
+  const cedis=selCedis.value, viernes=selViernes.value;
+  document.getElementById("hdrSub").textContent = `${cedisNombre(cedis)} · ${bonita(viernes)}`;
+  const b=LS.get(claveBorrador(), null);
+  valores = b ? {...b.valores} : {}; txtObs.value = b ? b.obs||"" : "";
+  anterior=null; yaEnviado=null; pintarValores(); pintarAnterior(); pintarAvisos();
+  try{
+    const r=await apiGet({accion:"anterior", cedis, viernes});
+    anterior=r.anterior; yaEnviado=r.actual;
+    if(yaEnviado && !b){ for(const id of CAMPOS) valores[id]=Number(yaEnviado[id])||0; txtObs.value=yaEnviado.observaciones||""; pintarValores(); }
+    pintarAnterior(); pintarAvisos();
+  }catch(e){ pintarAvisos("Sin conexión: puedes capturar y se enviará cuando haya señal."); }
+}
+
+function pintarAvisos(extra){
+  const a=[]; const cola=LS.get("cola",[]);
+  if(modoPrueba()) a.push(`<div class="aviso warn">Modo prueba: los datos se guardan solo en este teléfono. Falta configurar API_URL.</div>`);
+  if(cola.length) a.push(`<div class="aviso warn">${cola.length} reporte(s) en espera de conexión. <button class="link" onclick="vaciarCola()">Reintentar</button></div>`);
+  const hoy=new Date().getDay();
+  if(!yaEnviado && !modoPrueba() && selViernes.value===iso(viernesReciente()) && [5,6,0,1].includes(hoy))
+    a.push(`<div class="aviso err">⚠ Falta enviar el reporte de ${cedisNombre(selCedis.value)} de este viernes.</div>`);
+  if(yaEnviado) a.push(`<div class="aviso ok">✓ Ya enviaste el reporte de este viernes (${new Date(yaEnviado.fecha_envio).toLocaleString("es-MX",{dateStyle:"short",timeStyle:"short"})}). Si lo vuelves a enviar, se reemplaza.</div>`);
+  if(extra) a.push(`<div class="aviso err">${extra}</div>`);
+  document.getElementById("avisos").innerHTML=a.join("");
+}
+
+const NOMBRES = {"CANCUN":"Cancún","CHETUMAL":"Chetumal","COZUMEL":"Cozumel","PLAYA DEL CARMEN":"Playa del Carmen","VALLADOLID":"Valladolid"};
+function cedisNombre(c){ return NOMBRES[c]||c; }
+
+/* ---------- confirmación y envío ---------- */
+function abrirConfirmacion(){
+  if(!txtNombre.value.trim()){ toast("Escribe el nombre de quien captura"); txtNombre.focus(); return; }
+  let h=`<p style="margin:0 0 10px;font-size:14px"><b>${cedisNombre(selCedis.value)}</b> · ${bonita(selViernes.value)}<br>Captura: ${esc(txtNombre.value)}</p>`;
+  h+=`<table><tr><th class="izq"></th>${TIPOS.map(t=>`<th>${t.k.replace("P","")}</th>`).join("")}<th>Total</th></tr>`;
+  for(const s of SECCIONES){ const vs=TIPOS.map(t=>valores[s.k+"_"+t.k]||0); h+=`<tr><td class="izq">${s.t}</td>${vs.map(v=>`<td>${v||"–"}</td>`).join("")}<td><b>${vs.reduce((a,b)=>a+b,0)}</b></td></tr>`; }
+  h+=`</table>`;
+  const vacio = CAMPOS.every(id=>!(valores[id]));
+  if(vacio) h+=`<div class="aviso warn" style="margin-top:10px">Todo está en cero. ¿Seguro que no hay equipos en piso?</div>`;
+  document.getElementById("resumen").innerHTML=h;
+  document.getElementById("modal").classList.add("on");
+}
+function cerrarModal(){ document.getElementById("modal").classList.remove("on"); }
+async function enviar(){
+  const btn=document.getElementById("btnConfirmar"); btn.disabled=true; btn.textContent="Enviando…";
+  const body={accion:"guardar", viernes:selViernes.value, cedis:selCedis.value, nombre:txtNombre.value.trim(), observaciones:txtObs.value.trim()};
+  for(const id of CAMPOS) body[id]=valores[id]||0;
+  try{
+    await apiPost(body);
+    LS.set(claveBorrador(), null);
+    yaEnviado={...body, fecha_envio:new Date().toISOString()};
+    cerrarModal(); toast("✓ Reporte enviado. ¡Gracias!");
+  }catch(e){
+    encolar(body); cerrarModal(); toast("Sin conexión: se guardó y se enviará automáticamente");
+  }
+  btn.disabled=false; btn.textContent="Enviar"; pintarAvisos();
+}
+
+/* ---------- vista admin ---------- */
+let datosSemana=[];
+function cambiarModo(){
+  const enAdmin=!vAdmin.classList.contains("oculto");
+  vAdmin.classList.toggle("oculto",enAdmin); vCaptura.classList.toggle("oculto",!enAdmin); pieCaptura.classList.toggle("oculto",!enAdmin);
+  btnModo.textContent = enAdmin ? "Admin" : "Capturar";
+  if(enAdmin){ cargarContexto(); } else if(sessionStorage.getItem("adm")==="1"){ mostrarPanel(); }
+}
+function entrarAdmin(){ if(txtPin.value===CONFIG.ADMIN_PIN){ try{sessionStorage.setItem("adm","1");}catch(e){} mostrarPanel(); } else toast("PIN incorrecto"); }
+function mostrarPanel(){ adminLogin.classList.add("oculto"); adminPanel.classList.remove("oculto"); cargarSemanaAdmin(); }
+async function cargarSemanaAdmin(){
+  const v=selViernesAdm.value; document.getElementById("hdrSub").textContent=`Administración · ${bonita(v)}`;
+  listaEstado.innerHTML="Cargando…"; tablaAdmin.innerHTML="";
+  try{ const r=await apiGet({accion:"semana", viernes:v}); datosSemana=r.registros||[]; }
+  catch(e){ listaEstado.innerHTML=`<div class="aviso err">No se pudo cargar: ${esc(e.message)}</div>`; return; }
+  listaEstado.innerHTML=CEDIS.map(c=>{
+    const r=datosSemana.find(x=>x.cedis===c);
+    if(r) return `<div class="estado"><span>${cedisNombre(c)}<br><small style="color:var(--gris)">${esc(r.nombre||"")} · ${new Date(r.fecha_envio).toLocaleString("es-MX",{weekday:"short",hour:"2-digit",minute:"2-digit"})}</small></span><span class="chip si">Enviado</span></div>`;
+    const tel=(CONFIG.TELEFONOS[c]||"").replace(/\D/g,"");
+    const msg=encodeURIComponent(`Hola, falta capturar el inventario de piso de ${cedisNombre(c)} del ${bonita(v)}. Por favor captúralo en la app. Gracias.`);
+    const wa = tel ? `<a class="link" href="https://wa.me/52${tel}?text=${msg}" target="_blank">Recordar</a> ` : "";
+    return `<div class="estado"><span>${cedisNombre(c)}</span><span>${wa}<span class="chip no">Pendiente</span></span></div>`;
+  }).join("");
+  let h=`<table><tr><th class="izq" rowspan="2">CEDIS</th>${SECCIONES.map(s=>`<th colspan="6">${s.t}</th>`).join("")}</tr><tr>${SECCIONES.map(()=>TIPOS.map(t=>`<th>${t.k.replace("P","")}</th>`).join("")+"<th>Tot</th>").join("")}</tr>`;
+  const sum={};
+  for(const c of CEDIS){ const r=datosSemana.find(x=>x.cedis===c)||{};
+    h+=`<tr><td class="izq">${cedisNombre(c)}</td>`+SECCIONES.map(s=>{let t=0; const cel=TIPOS.map(x=>{const id=s.k+"_"+x.k,v=Number(r[id])||0; t+=v; sum[id]=(sum[id]||0)+v; return `<td>${r.cedis?(v||"–"):""}</td>`;}).join(""); sum[s.k]=(sum[s.k]||0)+t; return cel+`<td><b>${r.cedis?t:""}</b></td>`;}).join("")+`</tr>`; }
+  h+=`<tr><th class="izq">Total</th>`+SECCIONES.map(s=>TIPOS.map(x=>`<th>${sum[s.k+"_"+x.k]||0}</th>`).join("")+`<th>${sum[s.k]||0}</th>`).join("")+`</tr></table>`;
+  tablaAdmin.innerHTML=h;
+}
+async function recordarPendientes(){
+  if(modoPrueba()){ toast("Disponible al configurar API_URL"); return; }
+  const b=document.getElementById("btnRecordar"); b.disabled=true;
+  try{
+    const r=await apiPost({accion:"recordar", viernes:selViernesAdm.value, pin:CONFIG.ADMIN_PIN});
+    toast(r.pendientes.length ? `Recordatorio enviado a: ${r.pendientes.map(cedisNombre).join(", ")} (${r.avisos} aviso(s))` : "No hay pendientes");
+  }catch(e){ toast("No se pudo enviar: "+e.message); }
+  b.disabled=false;
+}
+function copiarSeccion(k){
+  const tsv=CEDIS.map(c=>{const r=datosSemana.find(x=>x.cedis===c)||{}; return [cedisNombre(c),...TIPOS.map(t=>Number(r[k+"_"+t.k])||0)].join("\t");}).join("\n");
+  (navigator.clipboard?navigator.clipboard.writeText(tsv):Promise.reject()).then(()=>toast("Copiado. Pégalo en Excel")).catch(()=>{ prompt("Copia este texto:",tsv); });
+}
+
+/* ---------- varios ---------- */
+function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+let tt; function toast(m){ const t=document.getElementById("toast"); t.textContent=m; t.style.display="block"; clearTimeout(tt); tt=setTimeout(()=>t.style.display="none",2800); }
+
+/* ---------- arranque ---------- */
+(function init(){
+  selCedis.innerHTML=CEDIS.map(c=>`<option value="${c}">${cedisNombre(c)}</option>`).join("");
+  const vs=listaViernes(); const opts=vs.map(v=>`<option value="${v}">${bonita(v)}</option>`).join("");
+  selViernes.innerHTML=opts; selViernesAdm.innerHTML=opts;
+  const reciente=iso(viernesReciente()); selViernes.value=reciente; selViernesAdm.value=reciente;
+  const c=LS.get("cedis",null); if(c && CEDIS.includes(c)) selCedis.value=c;
+  txtNombre.value=LS.get("nombre","");
+  construirSecciones(); cargarContexto(); vaciarCola();
+  if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+  pintarNotif();
+  if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", ev=>{ const d=ev.data||{}; if(d.tipo==="recordatorio"){ toast(d.body||"Falta tu reporte del viernes"); cargarContexto(); } });
+  if(pushConfigurado() && pushSoportado() && Notification.permission==="granted" && LS.get("notif",false)) registrarToken(false);
+  document.addEventListener("visibilitychange",()=>{ if(!document.hidden && !vCaptura.classList.contains("oculto")) cargarContexto(); });
+})();
+</script>
+</body>
+</html>
