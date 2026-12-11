@@ -4,13 +4,14 @@
  * y arma la hoja "Reporte" con el formato del archivo Inventario_Pisos_Viernes.
  */
 
-const TOKEN = "cambia-esta-clave";            // igual que CONFIG.TOKEN en index.html
+const TOKEN = "piso-qroo-adrian-2026";          // igual que CONFIG.TOKEN en index.html
 const HOJA = "Historial";
 const CEDIS = ["CANCUN", "CHETUMAL", "COZUMEL", "PLAYA DEL CARMEN", "VALLADOLID"];
 const SECC = ["NUE", "REP", "ENR", "CHA"];
 const TIPOS = ["1P", "2P", "3P", "MM", "ME"];
 const CAMPOS = SECC.flatMap(s => TIPOS.map(t => s + "_" + t));
-const ENCABEZADOS = ["viernes", "cedis", "nombre", "fecha_envio", ...CAMPOS, "observaciones"];
+const ENCABEZADOS = ["viernes", "cedis", "nombre", "fecha_envio", ...CAMPOS, "observaciones", "firma"];
+const CARPETA_FIRMAS = "Firmas Inventario Piso";   // carpeta en tu Drive donde se guardan las firmas
 
 const ADMIN_PIN = "2580";                     // igual que CONFIG.ADMIN_PIN en index.html
 const APP_URL = "";                           // ej. https://TU-USUARIO.github.io/piso-qroo/
@@ -55,6 +56,9 @@ function doPost(e) {
     return json({ ok: true, ...enviarRecordatorios(b.viernes) });
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.viernes) || CEDIS.indexOf(b.cedis) < 0) return json({ ok: false, error: "CEDIS o fecha inválidos" });
+  if (!claveValida(b.cedis, b.clave)) return json({ ok: false, error: "Clave del CEDIS incorrecta", clave: false });
+  if (!/^data:image\/png;base64,/.test(b.firma || "") || b.firma.length > 400000) return json({ ok: false, error: "Falta la firma" });
+  const urlFirma = guardarFirma(b);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -62,6 +66,7 @@ function doPost(e) {
     const sh = hoja();
     const fila = ENCABEZADOS.map(h => {
       if (h === "fecha_envio") return new Date();
+      if (h === "firma") return urlFirma;
       if (CAMPOS.indexOf(h) >= 0) return Math.max(0, parseInt(b[h], 10) || 0);
       return String(b[h] == null ? "" : b[h]).slice(0, 500);
     });
@@ -84,6 +89,9 @@ function hoja() {
     sh.getRange(1, 1, 1, ENCABEZADOS.length).setValues([ENCABEZADOS]).setFontWeight("bold");
     sh.setFrozenRows(1);
     sh.getRange("A:A").setNumberFormat("@");   // fecha como texto yyyy-mm-dd
+  } else if (sh.getLastColumn() < ENCABEZADOS.length) {
+    // La hoja se creó con una versión anterior: agrega los encabezados nuevos (ej. "firma")
+    sh.getRange(1, 1, 1, ENCABEZADOS.length).setValues([ENCABEZADOS]).setFontWeight("bold");
   }
   return sh;
 }
@@ -107,7 +115,8 @@ function leer() {
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 /* ------------------------- Menú y reporte ------------------------- */
-function inicializar() { hoja(); hojaTokens(); }
+// También pide el permiso de Drive (para las firmas) la primera vez que se ejecuta
+function inicializar() { hoja(); hojaTokens(); hojaClaves(); DriveApp.getFoldersByName(CARPETA_FIRMAS); }
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu("Inventario Piso")
@@ -159,6 +168,38 @@ function generarReporte(viernes) {
   sh.getRange(ft + 2, 1).setValue(faltan.length ? "Pendientes: " + faltan.join(", ") : "Todos los CEDIS enviaron.");
   sh.autoResizeColumns(1, 2);
   ss.setActiveSheet(sh);
+}
+
+/* ------------------------- Firmas ------------------------- */
+// Guarda la firma como PNG en la carpeta CARPETA_FIRMAS de tu Drive (privada) y regresa su enlace.
+function guardarFirma(b) {
+  const it = DriveApp.getFoldersByName(CARPETA_FIRMAS);
+  const carpeta = it.hasNext() ? it.next() : DriveApp.createFolder(CARPETA_FIRMAS);
+  const datos = Utilities.base64Decode(b.firma.split(",")[1]);
+  const nombre = `${b.viernes}_${b.cedis}_${Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "HHmmss")}.png`;
+  return carpeta.createFile(Utilities.newBlob(datos, "image/png", nombre)).getUrl();
+}
+
+/* ------------------------- Claves por CEDIS ------------------------- */
+// La hoja "Claves" se crea con una clave aleatoria de 6 dígitos por CEDIS.
+// Para cambiar una clave, edítala directo en la hoja; no hace falta volver a implementar.
+function hojaClaves() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName("Claves");
+  if (!sh) {
+    sh = ss.insertSheet("Claves");
+    sh.getRange("B:B").setNumberFormat("@");   // texto, para no perder ceros a la izquierda
+    sh.appendRow(["cedis", "clave"]);
+    sh.setFrozenRows(1);
+    CEDIS.forEach(c => sh.appendRow([c, String(Math.floor(100000 + Math.random() * 900000))]));
+  }
+  return sh;
+}
+function claveValida(cedis, clave) {
+  if (!clave) return false;
+  const v = hojaClaves().getDataRange().getDisplayValues();
+  for (let i = 1; i < v.length; i++) if (v[i][0] === cedis) return v[i][1] !== "" && v[i][1].trim() === String(clave).trim();
+  return false;
 }
 
 /* ------------------------- Teléfonos registrados para notificaciones ------------------------- */

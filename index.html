@@ -67,6 +67,7 @@
   .chip{font-size:12px;padding:4px 8px;border-radius:20px;font-weight:600}
   .chip.si{background:#e7f6ec;color:#14532d}.chip.no{background:#fdecea;color:#7f1d1d}
   .oculto{display:none!important}
+  #firma{display:block;width:100%;height:150px;border:1px dashed var(--gris);border-radius:10px;background:#fff;touch-action:none;cursor:crosshair}
   .link{color:var(--azul);background:none;border:0;padding:0;font-size:14px;text-decoration:underline}
   .toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:#1f2933;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:30;display:none;max-width:90%}
 </style>
@@ -102,6 +103,10 @@
       <label class="lbl">Quién captura</label>
       <input type="text" id="txtNombre" placeholder="Nombre del encargado" autocomplete="name">
     </div>
+    <div style="margin-top:10px">
+      <label class="lbl">Clave del CEDIS</label>
+      <input type="password" id="txtClave" inputmode="numeric" placeholder="Clave que te dio tu jefe de activos" autocomplete="off">
+    </div>
     <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
       <span id="infoAnterior" style="font-size:13px;color:var(--gris)"></span>
       <button class="link" id="btnCopiarAnt" onclick="copiarAnterior()">Usar cantidades de la semana pasada</button>
@@ -118,6 +123,14 @@
   <div class="tarjeta">
     <label class="lbl">Observaciones (opcional)</label>
     <textarea id="txtObs" placeholder="Ej. 3 equipos de 2 puertas esperando refacción"></textarea>
+  </div>
+
+  <div class="tarjeta">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <label class="lbl" style="margin:0">Firma de quien capturó</label>
+      <button class="link" onclick="borrarFirma()">Borrar firma</button>
+    </div>
+    <canvas id="firma"></canvas>
   </div>
 </main>
 
@@ -184,7 +197,7 @@
 const CONFIG = {
   // URL de la implementación de Google Apps Script (termina en /exec).
   // Si se deja vacía, la app funciona en "modo prueba" guardando solo en el teléfono.
-   API_URL: "https://script.google.com/macros/s/AKfycbyhMeooDChW4bDddYf77WwqF4XW7BZCkhrbLod8adDzUfns4IU2RDz6Cr1gp2c3Zonw/exec",
+  API_URL: "https://script.google.com/macros/s/AKfycbyhMeooDChW4bDddYf77WwqF4XW7BZCkhrbLod8adDzUfns4IU2RDz6Cr1gp2c3Zonw/exec",
   // Clave compartida; debe ser igual a TOKEN en Code.gs
   TOKEN: "piso-qroo-adrian-2026",
 
@@ -253,11 +266,13 @@ async function apiGet(params){
 async function apiPost(body){
   if(modoPrueba()) return localPost(body);
   const r = await fetch(CONFIG.API_URL, {method:"POST", body:JSON.stringify({...body, token:CONFIG.TOKEN})});
-  const j = await r.json(); if(!j.ok) throw new Error(j.error||"Error del servidor"); return j;
+  const j = await r.json();
+  if(!j.ok){ const e=new Error(j.error||"Error del servidor"); e.servidor=true; e.clave=j.clave; throw e; }   // rechazo del servidor: no reintentar
+  return j;
 }
 // Simulación local para modo prueba
 function localDB(){ return LS.get("db_local", []); }
-function localPost(b){ const db=localDB().filter(r=>!(r.viernes===b.viernes&&r.cedis===b.cedis)); db.push({...b, fecha_envio:new Date().toISOString()}); delete db[db.length-1].token; LS.set("db_local",db); return {ok:true}; }
+function localPost(b){ const db=localDB().filter(r=>!(r.viernes===b.viernes&&r.cedis===b.cedis)); db.push({...b, fecha_envio:new Date().toISOString()}); delete db[db.length-1].token; delete db[db.length-1].clave; LS.set("db_local",db); return {ok:true}; }
 function localGet(p){
   const db=localDB();
   if(p.accion==="semana") return {ok:true, registros:db.filter(r=>r.viernes===p.viernes)};
@@ -271,8 +286,10 @@ function encolar(b){ const c=LS.get("cola",[]).filter(x=>!(x.viernes===b.viernes
 async function vaciarCola(){
   const c=LS.get("cola",[]); if(!c.length) return;
   const resto=[];
-  for(const b of c){ try{ await apiPost(b); }catch(e){ resto.push(b); } }
+  let rechazados=0;
+  for(const b of c){ try{ await apiPost(b); }catch(e){ if(e.servidor) rechazados++; else resto.push(b); } }
   LS.set("cola",resto);
+  if(rechazados) toast(`${rechazados} reporte(s) en espera no se aceptaron (clave incorrecta). Vuelve a enviarlos.`);
   if(resto.length<c.length) toast(`Se enviaron ${c.length-resto.length} reporte(s) pendiente(s)`);
   pintarAvisos();
 }
@@ -311,7 +328,12 @@ function guardarBorrador(){ LS.set(claveBorrador(), {valores, obs:txtObs.value})
 txtObs.addEventListener("input", guardarBorrador);
 txtNombre.addEventListener("input", ()=>LS.set("nombre", txtNombre.value));
 
-function alCambiarCedis(){ LS.set("cedis", selCedis.value); cargarContexto(); if(LS.get("notif",false)) registrarToken(false); }
+// La clave se recuerda por CEDIS en este teléfono, para que el encargado la escriba una sola vez
+const claveCedis = () => `clave_${selCedis.value}`;
+txtClave.addEventListener("input", ()=>LS.set(claveCedis(), txtClave.value.trim()));
+function pintarClave(){ txtClave.value = LS.get(claveCedis(), ""); }
+
+function alCambiarCedis(){ LS.set("cedis", selCedis.value); pintarClave(); cargarContexto(); if(LS.get("notif",false)) registrarToken(false); }
 
 /* ---------- notificaciones push (Firebase Cloud Messaging) ---------- */
 const FB_VER="10.12.2";
@@ -380,13 +402,42 @@ function pintarAvisos(extra){
 const NOMBRES = {"CANCUN":"Cancún","CHETUMAL":"Chetumal","COZUMEL":"Cozumel","PLAYA DEL CARMEN":"Playa del Carmen","VALLADOLID":"Valladolid"};
 function cedisNombre(c){ return NOMBRES[c]||c; }
 
+/* ---------- firma ---------- */
+let firmado=false;
+function ajustarFirma(){
+  // El canvas se dibuja a la resolución real de la pantalla para que el trazo no se vea borroso
+  const r=firma.getBoundingClientRect(), k=window.devicePixelRatio||1;
+  if(!r.width) return;
+  firma.width=r.width*k; firma.height=r.height*k;
+  const c=firma.getContext("2d"); c.scale(k,k); c.lineWidth=2.2; c.lineCap="round"; c.lineJoin="round"; c.strokeStyle="#1f2933";
+  firmado=false;
+}
+function borrarFirma(){ ajustarFirma(); }
+(function(){
+  let dibujando=false;
+  const pos=e=>{ const r=firma.getBoundingClientRect(); return [e.clientX-r.left, e.clientY-r.top]; };
+  firma.addEventListener("pointerdown",e=>{ dibujando=true; firma.setPointerCapture(e.pointerId); const c=firma.getContext("2d"),[x,y]=pos(e); c.beginPath(); c.moveTo(x,y); c.lineTo(x+0.1,y+0.1); c.stroke(); firmado=true; });
+  firma.addEventListener("pointermove",e=>{ if(!dibujando) return; const c=firma.getContext("2d"),[x,y]=pos(e); c.lineTo(x,y); c.stroke(); });
+  ["pointerup","pointercancel"].forEach(t=>firma.addEventListener(t,()=>{ dibujando=false; }));
+})();
+// PNG reducido (máx. 500 px de ancho) para que pese poco al enviarse
+function firmaPNG(){
+  const w=Math.min(500, firma.width), h=Math.round(firma.height*w/firma.width);
+  const t=document.createElement("canvas"); t.width=w; t.height=h;
+  const c=t.getContext("2d"); c.fillStyle="#fff"; c.fillRect(0,0,w,h); c.drawImage(firma,0,0,w,h);
+  return t.toDataURL("image/png");
+}
+
 /* ---------- confirmación y envío ---------- */
 function abrirConfirmacion(){
   if(!txtNombre.value.trim()){ toast("Escribe el nombre de quien captura"); txtNombre.focus(); return; }
+  if(!modoPrueba() && !txtClave.value.trim()){ toast("Escribe la clave del CEDIS"); txtClave.focus(); return; }
+  if(!firmado){ toast("Falta la firma de quien capturó"); firma.scrollIntoView({behavior:"smooth",block:"center"}); return; }
   let h=`<p style="margin:0 0 10px;font-size:14px"><b>${cedisNombre(selCedis.value)}</b> · ${bonita(selViernes.value)}<br>Captura: ${esc(txtNombre.value)}</p>`;
   h+=`<table><tr><th class="izq"></th>${TIPOS.map(t=>`<th>${t.k.replace("P","")}</th>`).join("")}<th>Total</th></tr>`;
   for(const s of SECCIONES){ const vs=TIPOS.map(t=>valores[s.k+"_"+t.k]||0); h+=`<tr><td class="izq">${s.t}</td>${vs.map(v=>`<td>${v||"–"}</td>`).join("")}<td><b>${vs.reduce((a,b)=>a+b,0)}</b></td></tr>`; }
   h+=`</table>`;
+  h+=`<p style="margin:10px 0 4px;font-size:13px;color:var(--gris)">Firma</p><img src="${firmaPNG()}" alt="Firma" style="width:100%;max-width:300px;border:1px solid var(--borde);border-radius:8px">`;
   const vacio = CAMPOS.every(id=>!(valores[id]));
   if(vacio) h+=`<div class="aviso warn" style="margin-top:10px">Todo está en cero. ¿Seguro que no hay equipos en piso?</div>`;
   document.getElementById("resumen").innerHTML=h;
@@ -395,15 +446,18 @@ function abrirConfirmacion(){
 function cerrarModal(){ document.getElementById("modal").classList.remove("on"); }
 async function enviar(){
   const btn=document.getElementById("btnConfirmar"); btn.disabled=true; btn.textContent="Enviando…";
-  const body={accion:"guardar", viernes:selViernes.value, cedis:selCedis.value, nombre:txtNombre.value.trim(), observaciones:txtObs.value.trim()};
+  const body={accion:"guardar", viernes:selViernes.value, cedis:selCedis.value, clave:txtClave.value.trim(), nombre:txtNombre.value.trim(), observaciones:txtObs.value.trim(), firma:firmaPNG()};
   for(const id of CAMPOS) body[id]=valores[id]||0;
   try{
     await apiPost(body);
-    LS.set(claveBorrador(), null);
+    LS.set(claveBorrador(), null); borrarFirma();
     yaEnviado={...body, fecha_envio:new Date().toISOString()};
     cerrarModal(); toast("✓ Reporte enviado. ¡Gracias!");
   }catch(e){
-    encolar(body); cerrarModal(); toast("Sin conexión: se guardó y se enviará automáticamente");
+    cerrarModal();
+    if(e.clave===false){ LS.set(claveCedis(), ""); txtClave.value=""; txtClave.focus(); toast("Clave del CEDIS incorrecta. Verifícala con tu jefe de activos."); }
+    else if(e.servidor){ toast("No se pudo guardar: "+e.message); }
+    else { encolar(body); toast("Sin conexión: se guardó y se enviará automáticamente"); }
   }
   btn.disabled=false; btn.textContent="Enviar"; pintarAvisos();
 }
@@ -464,6 +518,8 @@ let tt; function toast(m){ const t=document.getElementById("toast"); t.textConte
   const reciente=iso(viernesReciente()); selViernes.value=reciente; selViernesAdm.value=reciente;
   const c=LS.get("cedis",null); if(c && CEDIS.includes(c)) selCedis.value=c;
   txtNombre.value=LS.get("nombre","");
+  pintarClave();
+  ajustarFirma(); window.addEventListener("resize", ()=>{ if(!firmado) ajustarFirma(); });
   construirSecciones(); cargarContexto(); vaciarCola();
   if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
   pintarNotif();
