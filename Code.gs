@@ -139,6 +139,7 @@ function onOpen() {
     .addItem("Enviar recordatorio ahora a pendientes", "recordatorioAutomatico")
     .addItem("Programar recordatorios automáticos", "programarRecordatorios")
     .addItem("Probar aviso por Telegram", "probarTelegram")
+    .addItem("Armar mensajes de bienvenida para encargados", "mensajesBienvenida")
     .addItem("Reconstruir registro anual y tendencia", "menuReconstruir")
     .addItem("Enviar reporte por correo ahora", "enviarReporteCorreo")
     .addItem("Programar reporte por correo cada viernes", "programarReporteCorreo")
@@ -466,6 +467,47 @@ function encargados() {
     if (CEDIS.indexOf(f[0]) >= 0) out[f[0]] = { nombre: String(f[1]).trim(), tel: String(f[2]).replace(/\D/g, "").slice(-10) };
   });
   return out;
+}
+
+/** Arma en la hoja "Encargados" el mensaje de bienvenida de cada CEDIS (con su nombre y su clave)
+ *  y un link que abre WhatsApp al número del encargado con el mensaje ya escrito. */
+function mensajesBienvenida() {
+  const sh = hojaEncargados(), enc = encargados(), claves = {};
+  hojaClaves().getDataRange().getDisplayValues().slice(1).forEach(f => claves[f[0]] = f[1]);
+  const nombreCedis = c => c.split(" ").map(p => p.charAt(0) + p.slice(1).toLowerCase()).join(" ");
+  sh.getRange(1, 4, 1, 2).setValues([["mensaje de bienvenida", "enviar"]]).setFontWeight("bold");
+  const filas = sh.getDataRange().getDisplayValues();
+  let listos = 0;
+  for (let i = 1; i < filas.length; i++) {
+    const c = filas[i][0]; if (CEDIS.indexOf(c) < 0) continue;
+    const e = enc[c], clave = claves[c] || "";
+    const msg =
+      "Buenos días" + (e.nombre ? " " + e.nombre : "") + ", a partir de esta semana el inventario de piso del CEDIS " + nombreCedis(c) +
+      " se captura en la nueva aplicación de Inventario de Piso Q. Roo.\n\n" +
+      "*Link de la aplicación:*\n" + APP_URL + "\n\n" +
+      "*Tu clave del CEDIS " + nombreCedis(c) + ":* " + clave + "\n" +
+      "(Es personal, no la compartas. El teléfono la recuerda después del primer envío.)\n\n" +
+      "*Cómo instalarla en tu teléfono:*\n" +
+      "• Android: abre el link en Chrome → menú ⋮ → \"Instalar aplicación\" o \"Agregar a pantalla de inicio\".\n" +
+      "• iPhone: abre el link en Safari → botón Compartir → \"Agregar a pantalla de inicio\".\n\n" +
+      "*Cómo capturar:*\n" +
+      "1. Selecciona " + nombreCedis(c) + ", escribe tu nombre y la clave.\n" +
+      "2. Captura las cantidades de Nuevos, Reparados, En reparación y Chatarra por número de puertas.\n" +
+      "3. Firma en el recuadro y presiona \"Revisar y enviar\".\n\n" +
+      "*Fecha límite:* puedes capturar cualquier día de la semana; el *viernes es el último día*. Si te falta, te llegará un recordatorio. " +
+      "Si necesitas corregir, vuelve a enviarlo y se reemplaza.\n\n" +
+      "Cualquier duda quedo atento. Saludos.";
+    sh.getRange(i + 1, 4).setValue(msg).setWrap(false);
+    if (e.tel.length === 10 && clave) {
+      sh.getRange(i + 1, 5).setFormula('=HYPERLINK("https://wa.me/52' + e.tel + '?text=' + encodeURIComponent(msg) + '","Enviar a ' + nombreCedis(c) + '")');
+      listos++;
+    } else {
+      sh.getRange(i + 1, 5).setValue(!clave ? "Falta la clave" : "Falta el teléfono").setFontColor("#c0392b");
+    }
+  }
+  sh.setColumnWidth(4, 260); sh.setColumnWidth(5, 170);
+  SpreadsheetApp.getActive().setActiveSheet(sh);
+  try { SpreadsheetApp.getActive().toast(listos + " de " + CEDIS.length + " mensajes listos. Toca \"Enviar a…\" en la columna E."); } catch (err) {}
 }
 
 /* ---- Aviso a Adrián por Telegram ---- */
