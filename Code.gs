@@ -232,7 +232,7 @@ function escribirBloque(sh, f, viernes, regs) {
   BLOQUES.forEach(([s, c, tipos]) => {
     sh.getRange(f + 2, c, 1, tipos.length + 1).merge().setValue(titulos[s]);
     sh.getRange(f + 3, c, 1, tipos.length + 1).merge().setValue("Numero de Puertas");
-    sh.getRange(f + 4, c, 1, tipos.length + 1).setValues([tipos.map(t => ({ "1P": 1, "2P": 2, "3P": 3, MM: "MM", ME: "Modelo Especiales" })[t]).concat("Total")]);
+    sh.getRange(f + 4, c, 1, tipos.length + 1).setValues([tipos.map(t => ({ "1P": 1, "2P": 2, "3P": 3, MM: "MM", ME: "Mod. Esp." })[t]).concat("Total")]);
   });
   sh.getRange(f + 3, 2).setValue("Territorio");
   sh.getRange(f + 4, 3).setValue("Cedis");
