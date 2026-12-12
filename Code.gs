@@ -63,12 +63,17 @@ function doPost(e) {
   if (b.token !== TOKEN) return json({ ok: false, error: "Clave inválida" });
   if (b.accion === "token") return guardarToken(b);
   if (b.accion === "admin" || b.accion === "recordar") {
-    if (!pinValido(b.pin)) return json({ ok: false, error: "PIN incorrecto" });
+    // Entra Adrián con su PIN, o un supervisor con su propia clave (para ver quién falta)
+    if (!esSupervisor(b.pin) && !pinValido(b.pin)) return json({ ok: false, error: "PIN incorrecto" });
     if (b.accion === "admin") return json({ ok: true, encargados: encargados() });
     return json({ ok: true, ...enviarRecordatorios(b.viernes) });
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.viernes) || CEDIS.indexOf(b.cedis) < 0) return json({ ok: false, error: "CEDIS o fecha inválidos" });
-  if (!claveValida(b.cedis, b.clave)) return json({ ok: false, error: "Clave del CEDIS incorrecta", clave: false });
+  if (!claveValida(b.cedis, b.clave)) {
+    const sup = supervisorValido(b.cedis, b.clave);
+    if (!sup) return json({ ok: false, error: "Clave del CEDIS incorrecta", clave: false });
+    b.nombre = sup + " (supervisora, en lugar del CEDIS)";   // queda registrado quién capturó
+  }
   if (!/^data:image\/png;base64,/.test(b.firma || "") || b.firma.length > 400000) return json({ ok: false, error: "Falta la firma" });
   const urlFirma = guardarFirma(b);
 
@@ -131,7 +136,7 @@ function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).set
 
 /* ------------------------- Menú y reporte ------------------------- */
 // También pide el permiso de Drive (para las firmas) la primera vez que se ejecuta
-function inicializar() { hoja(); hojaTokens(); hojaClaves(); hojaEncargados(); DriveApp.getFoldersByName(CARPETA_FIRMAS); }
+function inicializar() { hoja(); hojaTokens(); hojaClaves(); hojaEncargados(); hojaSupervisores(); DriveApp.getFoldersByName(CARPETA_FIRMAS); }
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu("Inventario Piso")
@@ -435,6 +440,45 @@ function claveValida(cedis, clave) {
   return false;
 }
 
+/* ------------------------- Supervisores ------------------------- */
+// Un supervisor tiene UNA clave propia que sirve para capturar en lugar de los CEDIS que tenga permitidos
+// (para emergencias). La hoja "Supervisores" se edita a mano: nombre, clave y CEDIS separados por coma.
+const SUPERVISORES_INICIALES = [
+  ["Xochitl", ["CARRILLO PUERTO", "CHETUMAL", "COZUMEL", "TIZIMIN", "VALLADOLID"]]   // sin Cancún ni Playa del Carmen
+];
+function hojaSupervisores() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName("Supervisores");
+  if (!sh) {
+    sh = ss.insertSheet("Supervisores");
+    sh.getRange("B:B").setNumberFormat("@");
+    sh.appendRow(["nombre", "clave", "CEDIS permitidos (separados por coma)"]);
+    sh.getRange(1, 1, 1, 3).setFontWeight("bold");
+    sh.setFrozenRows(1); sh.setColumnWidth(1, 140); sh.setColumnWidth(2, 90); sh.setColumnWidth(3, 420);
+  }
+  const ya = sh.getDataRange().getDisplayValues().map(f => f[0]);
+  const usadas = hojaClaves().getDataRange().getDisplayValues().map(f => f[1]).concat(sh.getDataRange().getDisplayValues().map(f => f[1]));
+  SUPERVISORES_INICIALES.filter(([n]) => ya.indexOf(n) < 0).forEach(([n, cs]) => {
+    let clave; do { clave = String(Math.floor(100000 + Math.random() * 900000)); } while (usadas.indexOf(clave) >= 0);
+    sh.appendRow([n, clave, cs.join(", ")]); usadas.push(clave);
+  });
+  return sh;
+}
+function esSupervisor(clave) {
+  if (!clave) return false;
+  return hojaSupervisores().getDataRange().getDisplayValues().slice(1).some(f => f[1].trim() !== "" && f[1].trim() === String(clave).trim());
+}
+/** Si la clave es de un supervisor con permiso para ese CEDIS, regresa su nombre; si no, "". */
+function supervisorValido(cedis, clave) {
+  if (!clave) return "";
+  const v = hojaSupervisores().getDataRange().getDisplayValues();
+  for (let i = 1; i < v.length; i++) {
+    const permitidos = String(v[i][2]).split(",").map(s => s.trim().toUpperCase());
+    if (v[i][1].trim() !== "" && v[i][1].trim() === String(clave).trim() && permitidos.indexOf(cedis) >= 0) return v[i][0];
+  }
+  return "";
+}
+
 /* ------------------------- Admin y encargados ------------------------- */
 // Tras 10 intentos fallidos se bloquea la entrada Admin por 1 hora (evita que adivinen el PIN).
 function pinValido(pin) {
@@ -499,7 +543,8 @@ function mensajesBienvenida() {
       "Cualquier duda quedo atento. Saludos.";
     sh.getRange(i + 1, 4).setValue(msg).setWrap(false);
     if (e.tel.length === 10 && clave) {
-      sh.getRange(i + 1, 5).setFormula('=HYPERLINK("https://wa.me/52' + e.tel + '?text=' + encodeURIComponent(msg) + '","Enviar a ' + nombreCedis(c) + '")');
+      // Directo a WhatsApp Web (en algunas redes api.whatsapp.com, el puente de wa.me, está bloqueado)
+      sh.getRange(i + 1, 5).setFormula('=HYPERLINK("https://web.whatsapp.com/send?phone=52' + e.tel + '&text=' + encodeURIComponent(msg) + '","Enviar a ' + nombreCedis(c) + '")');
       listos++;
     } else {
       sh.getRange(i + 1, 5).setValue(!clave ? "Falta la clave" : "Falta el teléfono").setFontColor("#c0392b");
