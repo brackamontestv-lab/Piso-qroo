@@ -13,8 +13,13 @@ const CAMPOS = SECC.flatMap(s => TIPOS.map(t => s + "_" + t));
 const ENCABEZADOS = ["viernes", "cedis", "nombre", "fecha_envio", ...CAMPOS, "observaciones", "firma"];
 const CARPETA_FIRMAS = "Firmas Inventario Piso";   // carpeta en tu Drive donde se guardan las firmas
 
-const ADMIN_PIN = "2580";                     // igual que CONFIG.ADMIN_PIN en index.html
-const APP_URL = "";                           // ej. https://TU-USUARIO.github.io/piso-qroo/
+// El PIN de administrador y los datos de Telegram NO van en el código (es público en GitHub):
+// van en Apps Script → Configuración del proyecto → Propiedades del script:
+//   ADMIN_PIN       → PIN para entrar a la vista Admin de la app
+//   TELEGRAM_TOKEN  → token de tu bot de Telegram
+//   TELEGRAM_CHAT   → chat o grupo donde te llega el aviso de quién falta
+const prop = k => PropertiesService.getScriptProperties().getProperty(k) || "";
+const APP_URL = "https://brackamontestv-lab.github.io/Piso-qroo/";   // va en los recordatorios
 
 /* ---- Recordatorios: llena solo los canales que vayas a usar ---- */
 // 1) Notificación de la app: pega en Propiedades del script la clave FCM_CUENTA (ver LEEME).
@@ -32,6 +37,10 @@ const WHATSAPP = {
   "VALLADOLID":       { tel: "", apikey: "" }
 };
 const WHATSAPP_ADMIN = { tel: "", apikey: "" };   // opcional: resumen a tu WhatsApp
+
+/* ---- Reporte semanal por correo (para tu Outlook del trabajo) ---- */
+const CORREO_REPORTE = "50462743@gepp.com";   // varios: separados por coma
+const HORA_REPORTE = 19;     // hora del viernes en que sale el correo (19 = 7 p.m.)
 
 /* ------------------------- API ------------------------- */
 function doGet(e) {
@@ -53,8 +62,9 @@ function doPost(e) {
   try { b = JSON.parse(e.postData.contents); } catch (err) { return json({ ok: false, error: "Datos inválidos" }); }
   if (b.token !== TOKEN) return json({ ok: false, error: "Clave inválida" });
   if (b.accion === "token") return guardarToken(b);
-  if (b.accion === "recordar") {
-    if (b.pin !== ADMIN_PIN) return json({ ok: false, error: "PIN inválido" });
+  if (b.accion === "admin" || b.accion === "recordar") {
+    if (!pinValido(b.pin)) return json({ ok: false, error: "PIN incorrecto" });
+    if (b.accion === "admin") return json({ ok: true, encargados: encargados() });
     return json({ ok: true, ...enviarRecordatorios(b.viernes) });
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.viernes) || CEDIS.indexOf(b.cedis) < 0) return json({ ok: false, error: "CEDIS o fecha inválidos" });
@@ -121,14 +131,17 @@ function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).set
 
 /* ------------------------- Menú y reporte ------------------------- */
 // También pide el permiso de Drive (para las firmas) la primera vez que se ejecuta
-function inicializar() { hoja(); hojaTokens(); hojaClaves(); DriveApp.getFoldersByName(CARPETA_FIRMAS); }
+function inicializar() { hoja(); hojaTokens(); hojaClaves(); hojaEncargados(); DriveApp.getFoldersByName(CARPETA_FIRMAS); }
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu("Inventario Piso")
     .addItem("Generar reporte de un viernes", "menuReporte")
     .addItem("Enviar recordatorio ahora a pendientes", "recordatorioAutomatico")
     .addItem("Programar recordatorios automáticos", "programarRecordatorios")
+    .addItem("Probar aviso por Telegram", "probarTelegram")
     .addItem("Reconstruir registro anual y tendencia", "menuReconstruir")
+    .addItem("Enviar reporte por correo ahora", "enviarReporteCorreo")
+    .addItem("Programar reporte por correo cada viernes", "programarReporteCorreo")
     .addItem("Inicializar hojas", "inicializar")
     .addToUi();
 }
@@ -320,6 +333,73 @@ function menuReconstruir() {
   SpreadsheetApp.getActive().toast("Registro anual y tendencia actualizados: " + anios.join(", "));
 }
 
+/* ------------------------- Reporte semanal por correo ------------------------- */
+// Manda a CORREO_REPORTE la tabla del viernes (lista para copiar y pegar en Excel desde Outlook)
+// y un Excel adjunto solo con las hojas "Piso AAAA" y "Tendencia AAAA" (sin Claves ni Historial).
+function enviarReporteCorreo() {
+  if (!CORREO_REPORTE) throw new Error("Falta poner tu correo en CORREO_REPORTE (al inicio del código).");
+  const viernes = viernesReciente(), anio = viernes.slice(0, 4), regs = leer();
+  const deViernes = regs.filter(r => r.viernes === viernes);
+  actualizarRegistroAnual(viernes);   // asegura que el bloque y la tendencia estén al día
+
+  const td = (v, x) => `<td style="border:1px solid #9aa5b1;padding:3px 6px;text-align:center;${x || ""}">${v}</td>`;
+  const num = n => n ? n : "-";
+  const azul = "background:#0b4f8a;color:#fff;font-weight:bold;", claro = "background:#e8f0f8;font-weight:bold;";
+  let h = `<p>Buenas tardes, comparto el reporte de enfriadores en piso al ${fechaLarga(viernes).toLowerCase()}.</p>`;
+  h += `<table style="border-collapse:collapse;font-family:Arial;font-size:12px"><tr>${td("Territorio", claro)}${td("Cedis", claro)}`;
+  const titulos = { NUE: "NUEVOS", REP: "REPARADOS", ENR: "EN REPARACIÓN", CHA: "CHATARRA" };
+  BLOQUES.forEach(([s, , tipos]) => { h += `<td colspan="${tipos.length + 1}" style="border:1px solid #9aa5b1;text-align:center;${azul}">${titulos[s]}</td>`; });
+  h += `</tr><tr>${td("", claro)}${td("", claro)}`;
+  BLOQUES.forEach(([, , tipos]) => { tipos.forEach(t => { h += td(({ "1P": 1, "2P": 2, "3P": 3, MM: "MM", ME: "Mod. Esp." })[t], claro); }); h += td("Total", claro); });
+  h += `</tr>`;
+  const sum = {};
+  CEDIS.forEach((c, i) => {
+    const r = deViernes.find(x => x.cedis === c);
+    h += `<tr>${td(i === 0 ? "ZONA 2" : i === 1 ? "Q. ROO" : "")}${td(c, "text-align:left;")}`;
+    BLOQUES.forEach(([s, , tipos]) => {
+      let t = 0;
+      tipos.forEach(x => { const v = r ? Number(r[s + "_" + x]) || 0 : 0; t += v; sum[s + x] = (sum[s + x] || 0) + v; h += td(r ? num(v) : ""); });
+      h += td(r ? num(t) : "", "font-weight:bold;");
+    });
+    h += `</tr>`;
+  });
+  h += `<tr>${td("Total ZONA 2", claro)}${td("", claro)}`;
+  BLOQUES.forEach(([s, , tipos]) => { let t = 0; tipos.forEach(x => { t += sum[s + x]; h += td(num(sum[s + x]), claro); }); h += td(num(t), claro); });
+  h += `</tr></table>`;
+  const faltan = CEDIS.filter(c => !deViernes.some(r => r.cedis === c));
+  h += faltan.length ? `<p style="color:#c0392b"><b>Pendientes de reportar:</b> ${faltan.join(", ")}</p>` : `<p>Todos los CEDIS enviaron su reporte.</p>`;
+  h += `<p style="color:#6b7280;font-size:11px">Para pegar en Excel: selecciona la tabla, Ctrl+C y pégala en tu reporte. El Excel adjunto trae el registro del año y la tendencia.</p>`;
+
+  MailApp.sendEmail({
+    to: CORREO_REPORTE,
+    subject: "Reporte de enfriadores en piso al " + fechaLarga(viernes) + (faltan.length ? " (faltan " + faltan.length + ")" : ""),
+    htmlBody: h,
+    attachments: [excelDelAnio(anio, viernes)]
+  });
+  try { SpreadsheetApp.getActive().toast("Reporte enviado a " + CORREO_REPORTE); } catch (e) {}
+}
+
+/** Copia temporal con solo las hojas del año, exportada a .xlsx; la copia se manda a la papelera. */
+function excelDelAnio(anio, viernes) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const tmp = SpreadsheetApp.create("Piso ZONA 2 " + viernes);
+  ["Piso " + anio, "Tendencia " + anio].forEach(n => { const s = ss.getSheetByName(n); if (s) s.copyTo(tmp).setName(n); });
+  tmp.deleteSheet(tmp.getSheets()[0]);
+  SpreadsheetApp.flush();
+  const url = "https://docs.google.com/spreadsheets/d/" + tmp.getId() + "/export?format=xlsx";
+  const blob = UrlFetchApp.fetch(url, { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() } })
+    .getBlob().setName("Inventario Piso ZONA 2 " + viernes + ".xlsx");
+  DriveApp.getFileById(tmp.getId()).setTrashed(true);
+  return blob;
+}
+
+/** Crea el envío automático de cada viernes a la HORA_REPORTE. Ejecútala una sola vez. */
+function programarReporteCorreo() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "enviarReporteCorreo").forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger("enviarReporteCorreo").timeBased().onWeekDay(ScriptApp.WeekDay.FRIDAY).atHour(HORA_REPORTE).create();
+  try { SpreadsheetApp.getActive().toast("Listo: cada viernes a las " + HORA_REPORTE + ":00 se envía el reporte a " + CORREO_REPORTE); } catch (e) {}
+}
+
 /* ------------------------- Firmas ------------------------- */
 // Guarda la firma como PNG en la carpeta CARPETA_FIRMAS de tu Drive (privada) y regresa su enlace.
 function guardarFirma(b) {
@@ -354,6 +434,59 @@ function claveValida(cedis, clave) {
   return false;
 }
 
+/* ------------------------- Admin y encargados ------------------------- */
+// Tras 10 intentos fallidos se bloquea la entrada Admin por 1 hora (evita que adivinen el PIN).
+function pinValido(pin) {
+  const cache = CacheService.getScriptCache(), fallos = Number(cache.get("pin_fallos") || 0);
+  if (fallos >= 10) return false;
+  const p = prop("ADMIN_PIN");
+  const ok = p !== "" && String(pin || "").trim() === p.trim();
+  if (!ok) cache.put("pin_fallos", String(fallos + 1), 3600);
+  return ok;
+}
+
+// Hoja "Encargados": nombre y teléfono (10 dígitos) de cada CEDIS. Solo la ve la vista Admin con PIN.
+function hojaEncargados() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName("Encargados");
+  if (!sh) {
+    sh = ss.insertSheet("Encargados");
+    sh.getRange("C:C").setNumberFormat("@");   // teléfono como texto
+    sh.appendRow(["cedis", "nombre", "telefono (10 dígitos)"]);
+    sh.getRange(1, 1, 1, 3).setFontWeight("bold");
+    sh.setFrozenRows(1); sh.setColumnWidth(1, 160); sh.setColumnWidth(2, 200); sh.setColumnWidth(3, 170);
+  }
+  const ya = sh.getDataRange().getDisplayValues().map(f => f[0]);
+  CEDIS.filter(c => ya.indexOf(c) < 0).forEach(c => sh.appendRow([c, "", ""]));
+  return sh;
+}
+function encargados() {
+  const out = {};
+  hojaEncargados().getDataRange().getDisplayValues().slice(1).forEach(f => {
+    if (CEDIS.indexOf(f[0]) >= 0) out[f[0]] = { nombre: String(f[1]).trim(), tel: String(f[2]).replace(/\D/g, "").slice(-10) };
+  });
+  return out;
+}
+
+/* ---- Aviso a Adrián por Telegram ---- */
+function avisoTelegram(texto) {
+  const token = prop("TELEGRAM_TOKEN"), chat = prop("TELEGRAM_CHAT");
+  if (!token || !chat) return false;
+  try {
+    const r = UrlFetchApp.fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+      method: "post", contentType: "application/json", muteHttpExceptions: true,
+      payload: JSON.stringify({ chat_id: chat, text: texto, disable_web_page_preview: true })
+    });
+    return r.getResponseCode() === 200;
+  } catch (e) { return false; }
+}
+
+/** Prueba manual: manda un mensaje a tu Telegram para confirmar que quedó bien configurado. */
+function probarTelegram() {
+  const ok = avisoTelegram("✅ Inventario de Piso: el aviso por Telegram quedó configurado.");
+  if (!ok) throw new Error("No se pudo enviar. Revisa TELEGRAM_TOKEN y TELEGRAM_CHAT en Propiedades del script.");
+}
+
 /* ------------------------- Teléfonos registrados para notificaciones ------------------------- */
 function guardarToken(b) {
   if (!b.token || CEDIS.indexOf(b.cedis) < 0) return json({ ok: false, error: "Datos inválidos" });
@@ -381,12 +514,21 @@ function viernesReciente() {
   return Utilities.formatDate(d, tz, "yyyy-MM-dd");
 }
 
+// Viernes de corte de la semana en curso: de domingo a viernes es el viernes de esta semana;
+// el sábado sigue siendo el de ayer (capturas atrasadas). Igual que viernesCorte() en index.html.
+function viernesCorte() {
+  const tz = Session.getScriptTimeZone(), d = new Date();
+  const dia = Number(Utilities.formatDate(d, tz, "u")) % 7;   // 0 dom … 5 vie … 6 sáb
+  d.setDate(d.getDate() + (dia === 6 ? -1 : 5 - dia));
+  return Utilities.formatDate(d, tz, "yyyy-MM-dd");
+}
+
 /** La ejecutan los activadores automáticos (ver programarRecordatorios). */
-function recordatorioAutomatico() { enviarRecordatorios(viernesReciente()); }
+function recordatorioAutomatico() { enviarRecordatorios(viernesCorte()); }
 
 /** Avisa SOLO a los CEDIS que no han enviado el reporte de ese viernes, por todos los canales configurados. */
 function enviarRecordatorios(viernes) {
-  viernes = viernes || viernesReciente();
+  viernes = viernes || viernesCorte();
   const enviados = leer().filter(r => r.viernes === viernes).map(r => r.cedis);
   const pendientes = CEDIS.filter(c => enviados.indexOf(c) < 0);
   if (!pendientes.length) return { pendientes, avisos: 0 };
@@ -408,6 +550,8 @@ function enviarRecordatorios(viernes) {
   });
 
   const resumen = "Inventario de piso " + fecha + " — faltan: " + pendientes.map(nombre).join(", ");
+  const enviadosTxt = enviados.length + " de " + CEDIS.length + " CEDIS ya enviaron. Fecha límite: viernes " + fecha + ".";
+  if (avisoTelegram("🔔 " + resumen + "\n" + enviadosTxt + "\n\nRecuérdales desde la app (Admin → Recordar):\n" + APP_URL)) avisos++;
   if (CORREO_ADMIN) MailApp.sendEmail(CORREO_ADMIN, "Pendientes inventario de piso " + fecha, resumen);
   if (WHATSAPP_ADMIN.tel && WHATSAPP_ADMIN.apikey) enviarWhatsApp(WHATSAPP_ADMIN, resumen);
   bitacora(viernes, pendientes, avisos);
@@ -421,11 +565,16 @@ function bitacora(viernes, pendientes, avisos) {
   sh.appendRow([new Date(), viernes, pendientes.join(", "), avisos]);
 }
 
-/** Crea los activadores: viernes 1 p.m. y 5 p.m., y sábado 9 a.m. Ejecútala una sola vez. Cambia las horas si quieres. */
+// Horarios del aviso de quién falta (el reporte por correo sale el viernes a HORA_REPORTE).
+// Para cambiarlos: edita esta lista, guarda y vuelve a correr "Programar recordatorios automáticos".
+const HORARIOS_AVISO = [["THURSDAY", 12], ["FRIDAY", 13], ["FRIDAY", 17]];
+
+/** Crea los activadores según HORARIOS_AVISO. Ejecútala una sola vez (o al cambiar los horarios). */
 function programarRecordatorios() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "recordatorioAutomatico").forEach(t => ScriptApp.deleteTrigger(t));
-  [[ScriptApp.WeekDay.FRIDAY, 13], [ScriptApp.WeekDay.FRIDAY, 17], [ScriptApp.WeekDay.SATURDAY, 9]].forEach(([dia, hora]) =>
-    ScriptApp.newTrigger("recordatorioAutomatico").timeBased().onWeekDay(dia).atHour(hora).create());
+  HORARIOS_AVISO.forEach(([dia, hora]) => ScriptApp.newTrigger("recordatorioAutomatico").timeBased().onWeekDay(ScriptApp.WeekDay[dia]).atHour(hora).create());
+  const dias = { MONDAY: "lunes", TUESDAY: "martes", WEDNESDAY: "miércoles", THURSDAY: "jueves", FRIDAY: "viernes", SATURDAY: "sábado", SUNDAY: "domingo" };
+  try { SpreadsheetApp.getActive().toast("Listo, avisos: " + HORARIOS_AVISO.map(([d, h]) => dias[d] + " " + h + ":00").join(", ")); } catch (e) {}
 }
 
 /* ---- WhatsApp vía CallMeBot ---- */

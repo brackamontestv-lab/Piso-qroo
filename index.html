@@ -160,7 +160,8 @@
     <div class="tarjeta">
       <h3 style="margin:0 0 6px;font-size:16px">¿Quién ya envió?</h3>
       <div id="listaEstado"></div>
-      <button class="btn sec" style="width:100%;margin-top:10px" id="btnRecordar" onclick="recordarPendientes()">🔔 Enviar recordatorio a los pendientes</button>
+      <button class="btn sec" style="width:100%;margin-top:10px" id="btnRecordar" onclick="recordarPendientes()">🔔 Mandarme a Telegram quién falta</button>
+      <p style="font-size:12px;color:var(--gris);margin:8px 0 0">Para avisar a un encargado toca <b>Recordar</b> junto a su CEDIS: se abre tu WhatsApp con el mensaje listo.</p>
     </div>
     <div class="tarjeta">
       <h3 style="margin:0 0 8px;font-size:16px">Reporte Zona 2 · Q. Roo</h3>
@@ -201,10 +202,8 @@ const CONFIG = {
   // Clave compartida; debe ser igual a TOKEN en Code.gs
   TOKEN: "piso-qroo-adrian-2026",
 
-  // PIN para entrar a la vista de administrador
-  ADMIN_PIN: "2580",
-  // Teléfonos (10 dígitos) para mandar recordatorio por WhatsApp desde la vista Admin. Opcional.
-  TELEFONOS: { "CANCUN":"", "CARRILLO PUERTO":"", "CHETUMAL":"", "COZUMEL":"", "PLAYA DEL CARMEN":"", "TIZIMIN":"", "VALLADOLID":"" },
+  // El PIN de Admin y los teléfonos de los encargados ya NO van aquí (este archivo es público):
+  // el PIN está en Propiedades del script y los teléfonos en la pestaña "Encargados" de la hoja.
   // Notificaciones push (Firebase). Si se deja vacío, la app funciona sin notificaciones.
   FIREBASE: { apiKey:"", authDomain:"", projectId:"", messagingSenderId:"", appId:"" },
   VAPID_KEY: ""
@@ -241,6 +240,14 @@ function viernesReciente(base=new Date()){
   const dia = d.getDay();                 // 0 dom … 5 vie … 6 sáb
   const atras = (dia - 5 + 7) % 7;        // días desde el último viernes
   d.setDate(d.getDate() - atras);
+  return d;
+}
+// Viernes al que cuenta una captura hecha hoy: de domingo a viernes es el viernes de esta semana
+// (el viernes es la fecha límite); el sábado todavía cuenta para el viernes de ayer (captura atrasada).
+function viernesCorte(base=new Date()){
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const dia = d.getDay();
+  d.setDate(d.getDate() + (dia===6 ? -1 : 5 - dia));
   return d;
 }
 function listaViernes(cuantosAtras=8, cuantosAdelante=1){
@@ -392,8 +399,8 @@ function pintarAvisos(extra){
   if(modoPrueba()) a.push(`<div class="aviso warn">Modo prueba: los datos se guardan solo en este teléfono. Falta configurar API_URL.</div>`);
   if(cola.length) a.push(`<div class="aviso warn">${cola.length} reporte(s) en espera de conexión. <button class="link" onclick="vaciarCola()">Reintentar</button></div>`);
   const hoy=new Date().getDay();
-  if(!yaEnviado && !modoPrueba() && selViernes.value===iso(viernesReciente()) && [5,6,0,1].includes(hoy))
-    a.push(`<div class="aviso err">⚠ Falta enviar el reporte de ${cedisNombre(selCedis.value)} de este viernes.</div>`);
+  if(!yaEnviado && !modoPrueba() && selViernes.value===iso(viernesCorte()) && [4,5,6].includes(hoy))
+    a.push(`<div class="aviso err">⚠ Falta enviar el reporte de ${cedisNombre(selCedis.value)}. ${hoy===4?"Mañana viernes es el último día.":hoy===5?"Hoy es el último día.":"Ya se pasó la fecha límite."}</div>`);
   if(yaEnviado) a.push(`<div class="aviso ok">✓ Ya enviaste el reporte de este viernes (${new Date(yaEnviado.fecha_envio).toLocaleString("es-MX",{dateStyle:"short",timeStyle:"short"})}). Si lo vuelves a enviar, se reemplaza.</div>`);
   if(extra) a.push(`<div class="aviso err">${extra}</div>`);
   document.getElementById("avisos").innerHTML=a.join("");
@@ -463,14 +470,23 @@ async function enviar(){
 }
 
 /* ---------- vista admin ---------- */
-let datosSemana=[];
+let datosSemana=[], pinAdmin="", encargadosAdm={};
+const SS = { get(k){ try{return sessionStorage.getItem(k)||"";}catch(e){return "";} }, set(k,v){ try{sessionStorage.setItem(k,v);}catch(e){} } };
 function cambiarModo(){
   const enAdmin=!vAdmin.classList.contains("oculto");
   vAdmin.classList.toggle("oculto",enAdmin); vCaptura.classList.toggle("oculto",!enAdmin); pieCaptura.classList.toggle("oculto",!enAdmin);
   btnModo.textContent = enAdmin ? "Admin" : "Capturar";
-  if(enAdmin){ cargarContexto(); } else if(sessionStorage.getItem("adm")==="1"){ mostrarPanel(); }
+  if(enAdmin){ cargarContexto(); } else if(SS.get("pinAdm")){ txtPin.value=SS.get("pinAdm"); entrarAdmin(); }
 }
-function entrarAdmin(){ if(txtPin.value===CONFIG.ADMIN_PIN){ try{sessionStorage.setItem("adm","1");}catch(e){} mostrarPanel(); } else toast("PIN incorrecto"); }
+// El PIN lo valida el servidor; si es correcto, regresa nombre y teléfono de cada encargado
+async function entrarAdmin(){
+  const pin=txtPin.value.trim(); if(!pin){ toast("Escribe el PIN"); return; }
+  if(modoPrueba()){ pinAdmin=pin; mostrarPanel(); return; }
+  try{
+    const r=await apiPost({accion:"admin", pin});
+    pinAdmin=pin; encargadosAdm=r.encargados||{}; SS.set("pinAdm",pin); txtPin.value=""; mostrarPanel();
+  }catch(e){ SS.set("pinAdm",""); toast(e.servidor ? "PIN incorrecto" : "Sin conexión, intenta de nuevo"); }
+}
 function mostrarPanel(){ adminLogin.classList.add("oculto"); adminPanel.classList.remove("oculto"); cargarSemanaAdmin(); }
 async function cargarSemanaAdmin(){
   const v=selViernesAdm.value; document.getElementById("hdrSub").textContent=`Administración · ${bonita(v)}`;
@@ -480,9 +496,10 @@ async function cargarSemanaAdmin(){
   listaEstado.innerHTML=CEDIS.map(c=>{
     const r=datosSemana.find(x=>x.cedis===c);
     if(r) return `<div class="estado"><span>${cedisNombre(c)}<br><small style="color:var(--gris)">${esc(r.nombre||"")} · ${new Date(r.fecha_envio).toLocaleString("es-MX",{weekday:"short",hour:"2-digit",minute:"2-digit"})}</small></span><span class="chip si">Enviado</span></div>`;
-    const tel=(CONFIG.TELEFONOS[c]||"").replace(/\D/g,"");
-    const msg=encodeURIComponent(`Hola, falta capturar el inventario de piso de ${cedisNombre(c)} del ${bonita(v)}. Por favor captúralo en la app. Gracias.`);
-    const wa = tel ? `<a class="link" href="https://wa.me/52${tel}?text=${msg}" target="_blank">Recordar</a> ` : "";
+    const enc=encargadosAdm[c]||{}, tel=(enc.tel||"").replace(/\D/g,"");
+    const app=location.href.split(/[?#]/)[0];
+    const msg=encodeURIComponent(`Hola${enc.nombre?" "+enc.nombre:""}, falta capturar el inventario de piso de ${cedisNombre(c)} de esta semana; la fecha límite es el ${bonita(v)}. Por favor captúralo en la app: ${app} Gracias.`);
+    const wa = tel.length===10 ? `<a class="link" href="https://wa.me/52${tel}?text=${msg}" target="_blank">Recordar</a> ` : `<small style="color:var(--gris)">sin teléfono</small> `;
     return `<div class="estado"><span>${cedisNombre(c)}</span><span>${wa}<span class="chip no">Pendiente</span></span></div>`;
   }).join("");
   let h=`<table><tr><th class="izq" rowspan="2">CEDIS</th>${SECCIONES.map(s=>`<th colspan="6">${s.t}</th>`).join("")}</tr><tr>${SECCIONES.map(()=>TIPOS.map(t=>`<th>${t.k.replace("P","")}</th>`).join("")+"<th>Tot</th>").join("")}</tr>`;
@@ -496,8 +513,8 @@ async function recordarPendientes(){
   if(modoPrueba()){ toast("Disponible al configurar API_URL"); return; }
   const b=document.getElementById("btnRecordar"); b.disabled=true;
   try{
-    const r=await apiPost({accion:"recordar", viernes:selViernesAdm.value, pin:CONFIG.ADMIN_PIN});
-    toast(r.pendientes.length ? `Recordatorio enviado a: ${r.pendientes.map(cedisNombre).join(", ")} (${r.avisos} aviso(s))` : "No hay pendientes");
+    const r=await apiPost({accion:"recordar", viernes:selViernesAdm.value, pin:pinAdmin});
+    toast(r.pendientes.length ? (r.avisos ? `Enviado a tu Telegram. Faltan: ${r.pendientes.map(cedisNombre).join(", ")}` : "Faltan CEDIS, pero no hay aviso configurado (revisa Telegram en Propiedades del script)") : "No hay pendientes");
   }catch(e){ toast("No se pudo enviar: "+e.message); }
   b.disabled=false;
 }
@@ -515,7 +532,7 @@ let tt; function toast(m){ const t=document.getElementById("toast"); t.textConte
   selCedis.innerHTML=CEDIS.map(c=>`<option value="${c}">${cedisNombre(c)}</option>`).join("");
   const vs=listaViernes(); const opts=vs.map(v=>`<option value="${v}">${bonita(v)}</option>`).join("");
   selViernes.innerHTML=opts; selViernesAdm.innerHTML=opts;
-  const reciente=iso(viernesReciente()); selViernes.value=reciente; selViernesAdm.value=reciente;
+  const corte=iso(viernesCorte()); selViernes.value=corte; selViernesAdm.value=corte;
   const c=LS.get("cedis",null); if(c && CEDIS.includes(c)) selCedis.value=c;
   txtNombre.value=LS.get("nombre","");
   pintarClave();
