@@ -107,9 +107,12 @@
       <label class="lbl">Clave del CEDIS</label>
       <input type="password" id="txtClave" inputmode="numeric" placeholder="Clave que te dio tu jefe de activos" autocomplete="off">
     </div>
-    <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
+    <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
       <span id="infoAnterior" style="font-size:13px;color:var(--gris)"></span>
-      <button class="link" id="btnCopiarAnt" onclick="copiarAnterior()">Usar cantidades de la semana pasada</button>
+      <span style="display:flex;gap:14px;flex-wrap:wrap">
+        <button class="link" id="btnCopiarAnt" onclick="copiarAnterior()">Usar cantidades de la semana pasada</button>
+        <button class="link" id="btnLimpiar" onclick="limpiarCaptura()" style="color:#c0392b">🗑 Limpiar captura</button>
+      </span>
     </div>
   </div>
 
@@ -144,8 +147,8 @@
 <!-- ===================== ADMIN ===================== -->
 <main id="vAdmin" class="oculto">
   <div class="tarjeta" id="adminLogin">
-    <label class="lbl">PIN de administrador</label>
-    <input type="password" id="txtPin" inputmode="numeric" placeholder="PIN">
+    <label class="lbl">PIN de administrador o clave de supervisor</label>
+    <input type="password" id="txtPin" inputmode="numeric" placeholder="PIN o clave">
     <button class="btn" style="width:100%;margin-top:10px" onclick="entrarAdmin()">Entrar</button>
   </div>
 
@@ -328,7 +331,18 @@ function pintarAnterior(){
   document.getElementById("infoAnterior").textContent = anterior ? `Referencia: ${bonita(anterior.viernes)}` : "Sin reporte anterior";
   document.getElementById("btnCopiarAnt").classList.toggle("oculto", !anterior);
 }
-function copiarAnterior(){ if(!anterior) return; for(const id of CAMPOS) valores[id]=Number(anterior[id])||0; pintarValores(); guardarBorrador(); toast("Se copiaron las cantidades; ajusta lo que cambió"); }
+const hayCaptura = () => CAMPOS.some(id => (valores[id]||0) > 0);
+function copiarAnterior(){
+  if(!anterior) return;
+  if(hayCaptura() && !confirm("Ya tienes cantidades capturadas. ¿Reemplazarlas por las de la semana pasada?")) return;
+  for(const id of CAMPOS) valores[id]=Number(anterior[id])||0; pintarValores(); guardarBorrador(); toast("Se copiaron las cantidades; ajusta lo que cambió");
+}
+// Pone todas las cantidades en 0 y borra las observaciones (la firma tiene su propio botón)
+function limpiarCaptura(){
+  if(!hayCaptura() && !txtObs.value){ toast("La captura ya está vacía"); return; }
+  if(!confirm("¿Borrar todas las cantidades y observaciones de esta captura?")) return;
+  for(const id of CAMPOS) valores[id]=0; txtObs.value=""; pintarValores(); guardarBorrador(); toast("Captura en blanco");
+}
 
 const claveBorrador = () => `borrador_${selCedis.value}_${selViernes.value}`;
 function guardarBorrador(){ LS.set(claveBorrador(), {valores, obs:txtObs.value}); }
