@@ -204,14 +204,14 @@ const CONFIG = {
   // PIN para entrar a la vista de administrador
   ADMIN_PIN: "2580",
   // Teléfonos (10 dígitos) para mandar recordatorio por WhatsApp desde la vista Admin. Opcional.
-  TELEFONOS: { "CANCUN":"", "CHETUMAL":"", "COZUMEL":"", "PLAYA DEL CARMEN":"", "VALLADOLID":"" },
+  TELEFONOS: { "CANCUN":"", "CARRILLO PUERTO":"", "CHETUMAL":"", "COZUMEL":"", "PLAYA DEL CARMEN":"", "TIZIMIN":"", "VALLADOLID":"" },
   // Notificaciones push (Firebase). Si se deja vacío, la app funciona sin notificaciones.
   FIREBASE: { apiKey:"", authDomain:"", projectId:"", messagingSenderId:"", appId:"" },
   VAPID_KEY: ""
 };
 /* ========================================================= */
 
-const CEDIS = ["CANCUN","CHETUMAL","COZUMEL","PLAYA DEL CARMEN","VALLADOLID"];
+const CEDIS = ["CANCUN","CARRILLO PUERTO","CHETUMAL","COZUMEL","PLAYA DEL CARMEN","TIZIMIN","VALLADOLID"];
 const SECCIONES = [
   {k:"NUE", t:"Nuevos",         etq:"Disponible",    c:"var(--nue)"},
   {k:"REP", t:"Reparados",      etq:"Disponible",    c:"var(--rep)"},
@@ -399,7 +399,7 @@ function pintarAvisos(extra){
   document.getElementById("avisos").innerHTML=a.join("");
 }
 
-const NOMBRES = {"CANCUN":"Cancún","CHETUMAL":"Chetumal","COZUMEL":"Cozumel","PLAYA DEL CARMEN":"Playa del Carmen","VALLADOLID":"Valladolid"};
+const NOMBRES = {"CANCUN":"Cancún","CARRILLO PUERTO":"Carrillo Puerto","TIZIMIN":"Tizimín","CHETUMAL":"Chetumal","COZUMEL":"Cozumel","PLAYA DEL CARMEN":"Playa del Carmen","VALLADOLID":"Valladolid"};
 function cedisNombre(c){ return NOMBRES[c]||c; }
 
 /* ---------- firma ---------- */

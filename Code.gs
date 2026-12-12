@@ -6,7 +6,7 @@
 
 const TOKEN = "piso-qroo-adrian-2026";          // igual que CONFIG.TOKEN en index.html
 const HOJA = "Historial";
-const CEDIS = ["CANCUN", "CHETUMAL", "COZUMEL", "PLAYA DEL CARMEN", "VALLADOLID"];
+const CEDIS = ["CANCUN", "CARRILLO PUERTO", "CHETUMAL", "COZUMEL", "PLAYA DEL CARMEN", "TIZIMIN", "VALLADOLID"];
 const SECC = ["NUE", "REP", "ENR", "CHA"];
 const TIPOS = ["1P", "2P", "3P", "MM", "ME"];
 const CAMPOS = SECC.flatMap(s => TIPOS.map(t => s + "_" + t));
@@ -19,14 +19,16 @@ const APP_URL = "";                           // ej. https://TU-USUARIO.github.i
 /* ---- Recordatorios: llena solo los canales que vayas a usar ---- */
 // 1) Notificación de la app: pega en Propiedades del script la clave FCM_CUENTA (ver LEEME).
 // 2) Correo
-const CORREOS = { "CANCUN": "", "CHETUMAL": "", "COZUMEL": "", "PLAYA DEL CARMEN": "", "VALLADOLID": "" };
+const CORREOS = { "CANCUN": "", "CARRILLO PUERTO": "", "CHETUMAL": "", "COZUMEL": "", "PLAYA DEL CARMEN": "", "TIZIMIN": "", "VALLADOLID": "" };
 const CORREO_ADMIN = "";   // te llega el resumen de quién falta
 // 3) WhatsApp automático vía CallMeBot (cada encargado activa su apikey una vez). Teléfono con lada: "+529981234567"
 const WHATSAPP = {
   "CANCUN":           { tel: "", apikey: "" },
+  "CARRILLO PUERTO":  { tel: "", apikey: "" },
   "CHETUMAL":         { tel: "", apikey: "" },
   "COZUMEL":          { tel: "", apikey: "" },
   "PLAYA DEL CARMEN": { tel: "", apikey: "" },
+  "TIZIMIN":          { tel: "", apikey: "" },
   "VALLADOLID":       { tel: "", apikey: "" }
 };
 const WHATSAPP_ADMIN = { tel: "", apikey: "" };   // opcional: resumen a tu WhatsApp
@@ -76,6 +78,9 @@ function doPost(e) {
     for (let i = 1; i < datos.length; i++) if (datos[i][0] === b.viernes && datos[i][1] === b.cedis) { n = i + 1; break; }
     if (n > 0) sh.getRange(n, 1, 1, fila.length).setValues([fila]);
     else sh.appendRow(fila);
+    SpreadsheetApp.flush();
+    // El registro anual nunca debe impedir que se guarde el reporte
+    try { actualizarRegistroAnual(b.viernes); } catch (err) { console.error("Registro anual: " + err); }
   } finally { lock.releaseLock(); }
   return json({ ok: true });
 }
@@ -123,6 +128,7 @@ function onOpen() {
     .addItem("Generar reporte de un viernes", "menuReporte")
     .addItem("Enviar recordatorio ahora a pendientes", "recordatorioAutomatico")
     .addItem("Programar recordatorios automáticos", "programarRecordatorios")
+    .addItem("Reconstruir registro anual y tendencia", "menuReconstruir")
     .addItem("Inicializar hojas", "inicializar")
     .addToUi();
 }
@@ -170,6 +176,150 @@ function generarReporte(viernes) {
   ss.setActiveSheet(sh);
 }
 
+/* ------------------------- Registro anual (formato REPORTE · ZONA 2) ------------------------- */
+// Una hoja por año ("Piso 2026") que crece hacia abajo: un bloque por viernes con el formato de la
+// plantilla "Inventario Pisos Viernes", más la hoja "Tendencia 2026" con tabla y gráfica.
+// En reparación y Chatarra siguen la plantilla (1, 2, 3, MM); su Modelo Especiales queda en Historial.
+const ALTO_BLOQUE = CEDIS.length + 8;   // título, 4 de encabezado, CEDIS, total y 2 de separación
+const MESES_TXT = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"];
+// Columnas de la plantilla: [estado, primera columna, tipos]
+const BLOQUES = [["NUE", 4, ["1P", "2P", "3P", "MM", "ME"]], ["REP", 10, ["1P", "2P", "3P", "MM", "ME"]],
+                 ["ENR", 17, ["1P", "2P", "3P", "MM"]], ["CHA", 23, ["1P", "2P", "3P", "MM"]]];
+const COL_INFO = 29;      // AC: capturó · enviado · firma
+
+function fechaLarga(viernes) { const [y, m, d] = viernes.split("-").map(Number); return d + " DE " + MESES_TXT[m - 1] + " " + y; }
+function total(r, s, tipos) { return tipos.reduce((a, t) => a + (Number(r[s + "_" + t]) || 0), 0); }
+
+/** Escribe o actualiza el bloque de ese viernes y la tendencia de su año. */
+function actualizarRegistroAnual(viernes) {
+  const anio = viernes.slice(0, 4), regs = leer();
+  const sh = hojaAnual(anio);
+  const marcas = sh.getLastRow() ? sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayValues().map(f => f[0]) : [];
+  const existe = marcas.indexOf(viernes);
+  const anteriores = marcas.filter(m => /^\d{4}-\d{2}-\d{2}$/.test(m));
+  if (existe >= 0) escribirBloque(sh, existe + 1, viernes, regs);
+  else if (anteriores.every(m => m < viernes)) escribirBloque(sh, anteriores.length * ALTO_BLOQUE + 1, viernes, regs);
+  else reconstruirAnio(anio, regs);   // llegó un viernes atrasado: se reordena todo el año
+  actualizarTendencia(anio, regs);
+}
+
+function hojaAnual(anio) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), nombre = "Piso " + anio;
+  let sh = ss.getSheetByName(nombre);
+  if (!sh) {
+    sh = ss.insertSheet(nombre);
+    sh.hideColumns(1);                                  // columna A: marca interna con la fecha del viernes
+    sh.setColumnWidth(2, 90); sh.setColumnWidth(3, 140);
+    for (let c = 4; c <= 27; c++) sh.setColumnWidth(c, 52);
+    [8, 14].forEach(c => sh.setColumnWidth(c, 70));     // "Modelo Especiales"
+    [16, 22, 28].forEach(c => sh.setColumnWidth(c, 14)); // separadores P, V, AB
+    sh.setColumnWidth(COL_INFO, 150); sh.setColumnWidth(COL_INFO + 1, 120); sh.setColumnWidth(COL_INFO + 2, 70);
+  }
+  return sh;
+}
+
+function escribirBloque(sh, f, viernes, regs) {
+  const deViernes = regs.filter(r => r.viernes === viernes);
+  sh.getRange(f, 1, ALTO_BLOQUE, COL_INFO + 2).clear().breakApart();
+  const azul = "#0b4f8a", claro = "#e8f0f8";
+
+  sh.getRange(f, 1).setValue(viernes);
+  sh.getRange(f, 2).setValue("REPORTE DE ENFRIADORES EN PISO AL " + fechaLarga(viernes)).setFontWeight("bold").setFontSize(12);
+  sh.getRange(f + 1, 4, 1, 12).merge().setValue("ENFRIADORES DISPONIBLES AL " + fechaLarga(viernes));
+  sh.getRange(f + 1, 17, 1, 5).merge().setValue("PISO NO DISPONIBLE");
+  sh.getRange(f + 1, 23, 1, 5).merge().setValue("PISO NO DISPONIBLE");
+  const titulos = { NUE: "NUEVOS", REP: "REPARADOS", ENR: "(EN REPARACIÓN)", CHA: "(CHATARRA)" };
+  BLOQUES.forEach(([s, c, tipos]) => {
+    sh.getRange(f + 2, c, 1, tipos.length + 1).merge().setValue(titulos[s]);
+    sh.getRange(f + 3, c, 1, tipos.length + 1).merge().setValue("Numero de Puertas");
+    sh.getRange(f + 4, c, 1, tipos.length + 1).setValues([tipos.map(t => ({ "1P": 1, "2P": 2, "3P": 3, MM: "MM", ME: "Modelo Especiales" })[t]).concat("Total")]);
+  });
+  sh.getRange(f + 3, 2).setValue("Territorio");
+  sh.getRange(f + 4, 3).setValue("Cedis");
+  sh.getRange(f + 4, COL_INFO, 1, 3).setValues([["Capturó", "Enviado", "Firma"]]);
+  sh.getRange(f + 1, 4, 4, 24).setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle").setWrap(true);
+  sh.getRange(f + 4, 2, 1, 30).setBackground(claro).setFontWeight("bold");
+  sh.getRange(f + 1, 4, 2, 24).setBackground(azul).setFontColor("#fff");
+
+  CEDIS.forEach((c, i) => {
+    const fila = f + 5 + i, r = deViernes.find(x => x.cedis === c);
+    sh.getRange(fila, 2, 1, 2).setValues([[i === 0 ? "ZONA 2" : i === 1 ? "Q. ROO" : "", c]]);
+    BLOQUES.forEach(([s, col, tipos]) => {
+      if (r) sh.getRange(fila, col, 1, tipos.length).setValues([tipos.map(t => Number(r[s + "_" + t]) || 0)]);
+      sh.getRange(fila, col + tipos.length).setFormulaR1C1("=SUM(RC[-" + tipos.length + "]:RC[-1])").setFontWeight("bold");
+    });
+    if (r) {
+      const env = r.fecha_envio ? Utilities.formatDate(new Date(r.fecha_envio), Session.getScriptTimeZone(), "dd/MM HH:mm") : "";
+      sh.getRange(fila, COL_INFO, 1, 3).setValues([[r.nombre || "", env, r.firma ? '=HYPERLINK("' + r.firma + '","Ver firma")' : ""]]);
+    } else {
+      sh.getRange(fila, COL_INFO).setValue("PENDIENTE").setFontColor("#c0392b").setFontWeight("bold");
+    }
+  });
+  const ft = f + 5 + CEDIS.length;
+  sh.getRange(ft, 2, 1, 2).setValues([["Total ZONA 2", "Cedis"]]);
+  BLOQUES.forEach(([s, col, tipos]) => {
+    for (let k = 0; k <= tipos.length; k++) sh.getRange(ft, col + k).setFormulaR1C1("=SUM(R[-" + CEDIS.length + "]C:R[-1]C)");
+  });
+  sh.getRange(ft, 2, 1, 26).setFontWeight("bold").setBackground(claro);
+  sh.getRange(f + 5, 4, CEDIS.length + 1, 24).setNumberFormat('0;-0;"-"').setHorizontalAlignment("center");
+  sh.getRange(f + 3, 2, CEDIS.length + 3, 26).setBorder(true, true, true, true, true, true, "#9aa5b1", SpreadsheetApp.BorderStyle.SOLID);
+  [16, 22].forEach(c => sh.getRange(f + 1, c, CEDIS.length + 5, 1).setBorder(false, false, false, false, false, false).setBackground(null));
+}
+
+function reconstruirAnio(anio, regs) {
+  regs = regs || leer();
+  const sh = hojaAnual(anio);
+  if (sh.getMaxRows() > 1) sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).clear().breakApart();
+  const viernes = [...new Set(regs.filter(r => String(r.viernes).slice(0, 4) === anio).map(r => r.viernes))].sort();
+  viernes.forEach((v, i) => escribirBloque(sh, i * ALTO_BLOQUE + 1, v, regs));
+}
+
+/** Una fila por viernes con los totales de la plantilla y la diferencia contra el viernes anterior, más la gráfica. */
+function actualizarTendencia(anio, regs) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), nombre = "Tendencia " + anio;
+  let sh = ss.getSheetByName(nombre);
+  if (!sh) sh = ss.insertSheet(nombre);
+  const viernes = [...new Set(regs.filter(r => String(r.viernes).slice(0, 4) === anio).map(r => r.viernes))].sort();
+  const enc = ["Viernes", "Nuevos", "Reparados", "Disponible", "En reparación", "Chatarra", "No disponible", "Total piso", "vs viernes anterior", "CEDIS reportados"];
+  const filas = viernes.map(v => {
+    const rs = regs.filter(r => r.viernes === v);
+    const t = BLOQUES.map(([s, , tipos]) => rs.reduce((a, r) => a + total(r, s, tipos), 0));
+    const [nue, rep, enr, cha] = t;
+    return [v, nue, rep, nue + rep, enr, cha, enr + cha, nue + rep + enr + cha, null, rs.length + " / " + CEDIS.length];
+  });
+  filas.forEach((f, i) => { f[8] = i ? f[7] - filas[i - 1][7] : ""; });
+
+  sh.clear();
+  sh.getRange(1, 1).setValue("TENDENCIA DE ENFRIADORES EN PISO · ZONA 2 Q. ROO · " + anio).setFontWeight("bold").setFontSize(12);
+  sh.getRange(3, 1, 1, enc.length).setValues([enc]).setFontWeight("bold").setBackground("#0b4f8a").setFontColor("#fff").setWrap(true).setHorizontalAlignment("center");
+  if (filas.length) {
+    sh.getRange(4, 1, filas.length, enc.length).setValues(filas).setHorizontalAlignment("center");
+    sh.getRange(4, 9, filas.length, 1).setNumberFormat('+0 "▲";-0 "▼";0');
+  }
+  sh.setFrozenRows(3); sh.setColumnWidth(1, 95);
+
+  // Gráfica de líneas: Nuevos, Reparados, En reparación, Chatarra y Total por viernes
+  sh.getCharts().forEach(c => sh.removeChart(c));
+  if (filas.length) {
+    const n = filas.length + 1;
+    sh.insertChart(sh.newChart().setChartType(Charts.ChartType.LINE)
+      .addRange(sh.getRange(3, 1, n, 3)).addRange(sh.getRange(3, 5, n, 2)).addRange(sh.getRange(3, 8, n, 1))
+      .setMergeStrategy(Charts.ChartMergeStrategy.MERGE_COLUMNS).setNumHeaders(1)
+      .setOption("title", "Enfriadores en piso por viernes · " + anio)
+      .setOption("legend", { position: "bottom" }).setOption("pointSize", 5)
+      .setPosition(4, enc.length + 2, 0, 0).setOption("width", 720).setOption("height", 360).build());
+  }
+}
+
+function menuReconstruir() {
+  const regs = leer();
+  // Incluye los años que ya tienen hoja aunque se hayan borrado sus registros, para limpiarlos
+  const conHoja = SpreadsheetApp.getActive().getSheets().map(s => (s.getName().match(/^Piso (\d{4})$/) || [])[1]).filter(Boolean);
+  const anios = [...new Set(regs.map(r => String(r.viernes).slice(0, 4)).concat(conHoja))];
+  anios.forEach(a => { reconstruirAnio(a, regs); actualizarTendencia(a, regs); });
+  SpreadsheetApp.getActive().toast("Registro anual y tendencia actualizados: " + anios.join(", "));
+}
+
 /* ------------------------- Firmas ------------------------- */
 // Guarda la firma como PNG en la carpeta CARPETA_FIRMAS de tu Drive (privada) y regresa su enlace.
 function guardarFirma(b) {
@@ -191,8 +341,10 @@ function hojaClaves() {
     sh.getRange("B:B").setNumberFormat("@");   // texto, para no perder ceros a la izquierda
     sh.appendRow(["cedis", "clave"]);
     sh.setFrozenRows(1);
-    CEDIS.forEach(c => sh.appendRow([c, String(Math.floor(100000 + Math.random() * 900000))]));
   }
+  // Da de alta con clave nueva cualquier CEDIS que todavía no esté en la hoja (ej. al agregar CEDIS)
+  const ya = sh.getDataRange().getDisplayValues().map(f => f[0]);
+  CEDIS.filter(c => ya.indexOf(c) < 0).forEach(c => sh.appendRow([c, String(Math.floor(100000 + Math.random() * 900000))]));
   return sh;
 }
 function claveValida(cedis, clave) {
