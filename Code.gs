@@ -7,6 +7,8 @@
 const TOKEN = "piso-qroo-adrian-2026";          // igual que CONFIG.TOKEN en index.html
 const HOJA = "Historial";
 const CEDIS = ["CANCUN", "CARRILLO PUERTO", "CHETUMAL", "COZUMEL", "PLAYA DEL CARMEN", "TIZIMIN", "VALLADOLID"];
+const NOMBRE_CEDIS = { "CANCUN": "Cancún", "CARRILLO PUERTO": "Carrillo Puerto", "CHETUMAL": "Chetumal", "COZUMEL": "Cozumel",
+                       "PLAYA DEL CARMEN": "Playa del Carmen", "TIZIMIN": "Tizimín", "VALLADOLID": "Valladolid" };
 const SECC = ["NUE", "REP", "ENR", "CHA"];
 const TIPOS = ["1P", "2P", "3P", "MM", "ME"];
 const CAMPOS = SECC.flatMap(s => TIPOS.map(t => s + "_" + t));
@@ -54,7 +56,26 @@ function doGet(e) {
     const anterior = deCedis.filter(r => r.viernes < p.viernes).sort((a, b) => a.viernes < b.viernes ? 1 : -1)[0] || null;
     return json({ ok: true, actual, anterior });
   }
+  if (p.accion === "salud") return json({ ok: true, ...salud() });
   return json({ ok: true, mensaje: "API activa" });
+}
+
+/** Chequeo para el monitor semanal: activadores, configuración y cuota de correo (sin datos sensibles). */
+function salud() {
+  const trig = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const bit = ss.getSheetByName("Recordatorios");
+  const ultimo = bit && bit.getLastRow() > 1 ? bit.getRange(bit.getLastRow(), 1).getValue() : null;
+  return {
+    version: 2,
+    zona: Session.getScriptTimeZone(),
+    activadores: { reporteCorreo: trig.filter(t => t === "enviarReporteCorreo").length, recordatorios: trig.filter(t => t === "recordatorioAutomatico").length },
+    config: { pin: !!prop("ADMIN_PIN"), telegram: !!(prop("TELEGRAM_TOKEN") && prop("TELEGRAM_CHAT")), correo: !!CORREO_REPORTE },
+    hojas: ["Historial", "Claves", "Encargados", "Supervisores"].filter(n => !ss.getSheetByName(n)),
+    encargadosSinTel: Object.entries(encargados()).filter(([, e]) => e.tel.length !== 10).map(([c]) => c),
+    cuotaCorreo: MailApp.getRemainingDailyQuota(),
+    ultimoRecordatorio: ultimo instanceof Date ? ultimo.toISOString() : null
+  };
 }
 
 function doPost(e) {
@@ -456,6 +477,10 @@ function hojaSupervisores() {
     sh.getRange(1, 1, 1, 3).setFontWeight("bold");
     sh.setFrozenRows(1); sh.setColumnWidth(1, 140); sh.setColumnWidth(2, 90); sh.setColumnWidth(3, 420);
   }
+  if (sh.getRange(1, 4).getDisplayValue() === "") {   // columna de teléfono (agregada después)
+    sh.getRange("D:D").setNumberFormat("@");
+    sh.getRange(1, 4).setValue("telefono (10 dígitos)").setFontWeight("bold"); sh.setColumnWidth(4, 170);
+  }
   const ya = sh.getDataRange().getDisplayValues().map(f => f[0]);
   const usadas = hojaClaves().getDataRange().getDisplayValues().map(f => f[1]).concat(sh.getDataRange().getDisplayValues().map(f => f[1]));
   SUPERVISORES_INICIALES.filter(([n]) => ya.indexOf(n) < 0).forEach(([n, cs]) => {
@@ -518,7 +543,7 @@ function encargados() {
 function mensajesBienvenida() {
   const sh = hojaEncargados(), enc = encargados(), claves = {};
   hojaClaves().getDataRange().getDisplayValues().slice(1).forEach(f => claves[f[0]] = f[1]);
-  const nombreCedis = c => c.split(" ").map(p => p.charAt(0) + p.slice(1).toLowerCase()).join(" ");
+  const nombreCedis = c => NOMBRE_CEDIS[c] || c;
   sh.getRange(1, 4, 1, 2).setValues([["mensaje de bienvenida", "enviar"]]).setFontWeight("bold");
   const filas = sh.getDataRange().getDisplayValues();
   let listos = 0;
@@ -551,8 +576,55 @@ function mensajesBienvenida() {
     }
   }
   sh.setColumnWidth(4, 260); sh.setColumnWidth(5, 170);
+  const sup = mensajesSupervisores(nombreCedis);
   SpreadsheetApp.getActive().setActiveSheet(sh);
-  try { SpreadsheetApp.getActive().toast(listos + " de " + CEDIS.length + " mensajes listos. Toca \"Enviar a…\" en la columna E."); } catch (err) {}
+  try { SpreadsheetApp.getActive().toast(listos + " de " + CEDIS.length + " encargados y " + sup + " supervisor(es) listos. Toca \"Enviar a…\" (Encargados col. E, Supervisores col. F)."); } catch (err) {}
+}
+
+/** Mensaje de bienvenida de cada supervisor en la hoja "Supervisores" (col. E mensaje, col. F link). */
+function mensajesSupervisores(nombreCedis) {
+  const sh = hojaSupervisores(), filas = sh.getDataRange().getDisplayValues();
+  sh.getRange(1, 5, 1, 2).setValues([["mensaje de bienvenida", "enviar"]]).setFontWeight("bold");
+  let listos = 0;
+  for (let i = 1; i < filas.length; i++) {
+    const [nombre, clave, cedisTxt, telTxt] = filas[i];
+    if (!nombre) continue;
+    const permitidos = String(cedisTxt).split(",").map(s => s.trim().toUpperCase()).filter(c => CEDIS.indexOf(c) >= 0);
+    const no = CEDIS.filter(c => permitidos.indexOf(c) < 0);
+    const lista = arr => arr.map(nombreCedis).join(", ").replace(/, ([^,]*)$/, " y $1");
+    const msg =
+      "Buenos días " + nombre + ", te comparto el acceso a la nueva aplicación de Inventario de Piso Q. Roo. Te di de alta como *supervisora*.\n\n" +
+      "*Link de la aplicación:*\n" + APP_URL + "\n\n" +
+      "*Tu clave de supervisora:* " + clave + "\n(Es personal, no la compartas.)\n\n" +
+      "*Cómo instalarla en tu teléfono:*\n" +
+      "• Android: abre el link en Chrome → menú ⋮ → \"Instalar aplicación\" o \"Agregar a pantalla de inicio\".\n" +
+      "• iPhone: abre el link en Safari → botón Compartir → \"Agregar a pantalla de inicio\".\n\n" +
+      "*1. Ver quién ya envió su reporte*\n" +
+      "• Toca el botón *Admin* (arriba a la derecha).\n" +
+      "• Escribe tu clave y toca *Entrar*.\n" +
+      "• En \"¿Quién ya envió?\" aparece cada CEDIS como *Enviado* o *Pendiente*, y abajo la tabla con las cantidades de la semana.\n" +
+      "• Si alguno está pendiente, toca *Recordar* junto a su CEDIS: se abre WhatsApp con el mensaje listo para el encargado.\n\n" +
+      "*2. Capturar en lugar de un CEDIS (solo en emergencia)*\n" +
+      "Puedes capturar por " + lista(permitidos) + "." + (no.length ? " " + lista(no) + " no." : "") + "\n" +
+      "• Toca *Capturar* (arriba a la derecha) y selecciona el CEDIS.\n" +
+      "• En el campo de clave escribe *tu clave de supervisora*.\n" +
+      "• Captura las cantidades de Nuevos, Reparados, En reparación y Chatarra por número de puertas.\n" +
+      "• Si te equivocas, el botón *🗑 Limpiar captura* deja todo en cero.\n" +
+      "• Firma en el recuadro y toca *Revisar y enviar*.\n" +
+      "El reporte queda registrado a tu nombre como supervisora. Si el encargado lo envía después, el suyo reemplaza al tuyo.\n\n" +
+      "*Fecha límite:* los CEDIS pueden capturar cualquier día de la semana; el *viernes es el último día*.\n\n" +
+      "Cualquier duda quedo atento. Saludos.";
+    sh.getRange(i + 1, 5).setValue(msg).setWrap(false);
+    const tel = String(telTxt || "").replace(/\D/g, "").slice(-10);
+    if (tel.length === 10 && clave) {
+      sh.getRange(i + 1, 6).setFormula('=HYPERLINK("https://web.whatsapp.com/send?phone=52' + tel + '&text=' + encodeURIComponent(msg) + '","Enviar a ' + nombre + '")').setFontColor(null);
+      listos++;
+    } else {
+      sh.getRange(i + 1, 6).setValue(!clave ? "Falta la clave" : "Falta el teléfono").setFontColor("#c0392b");
+    }
+  }
+  sh.setColumnWidth(5, 260); sh.setColumnWidth(6, 150);
+  return listos;
 }
 
 /* ---- Aviso a Adrián por Telegram ---- */
